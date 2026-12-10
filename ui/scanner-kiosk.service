@@ -1,0 +1,23 @@
+[Unit]
+Description=piTrunker touchscreen kiosk (cage + Chromium)
+After=systemd-user-sessions.service scanner-ui.service
+Wants=scanner-ui.service
+Conflicts=getty@tty1.service
+
+[Service]
+User=pi
+PAMName=login
+TTYPath=/dev/tty1
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+TTYReset=yes
+TTYVHangup=yes
+UtmpIdentifier=tty1
+ExecStartPre=/bin/sh -c 'for i in $(seq 30); do curl -sf http://127.0.0.1:8000/ >/dev/null && exit 0; sleep 1; done; exit 0'
+ExecStart=/usr/bin/cage -s -d -- /usr/bin/chromium --kiosk --app=http://127.0.0.1:8000/ --ozone-platform=wayland --noerrdialogs --disable-infobars --no-first-run --disable-translate --disable-features=Translate,TouchpadOverscrollHistoryNavigation --overscroll-history-navigation=0 --disable-pinch --password-store=basic --check-for-update-interval=31536000 --user-data-dir=/home/pi/.cache/kiosk-chromium
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

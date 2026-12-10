@@ -1,0 +1,12 @@
+[Unit]
+Description=piTrunker audio tap (OP25 -> speaker + web stream)
+Before=op25@run.service
+
+[Service]
+User=pi
+ExecStart=/usr/bin/python3 /home/pi/scanner/ui/audiotap.py
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

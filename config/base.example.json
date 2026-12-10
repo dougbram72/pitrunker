@@ -1,0 +1,73 @@
+{
+    "channels": [
+        {
+            "name": "SYSTEM",
+            "device": "sdr0",
+            "trunking_sysname": "SYSTEM",
+            "demod_type": "cqpsk",
+            "destination": "udp://127.0.0.1:23460",
+            "meta_stream_name": "",
+            "excess_bw": 0.2,
+            "filter_type": "rc",
+            "if_rate": 24000,
+            "plot": "",
+            "symbol_rate": 4800,
+            "enable_analog": "off",
+            "whitelist": "",
+            "blacklist": "",
+            "crypt_keys": ""
+        }
+    ],
+    "devices": [
+        {
+            "args": "rtl",
+            "gains": "LNA:49",
+            "gain_mode": false,
+            "name": "sdr0",
+            "offset": 25000,
+            "ppm": -3.2,
+            "usable_bw_pct": 0.85,
+            "rate": 1000000,
+            "tunable": true
+        }
+    ],
+    "trunking": {
+        "module": "tk_p25.py",
+        "chans": [
+            {
+                "nac": "0",
+                "wacn": "0",
+                "sysid": "0",
+                "sysname": "SYSTEM",
+                "control_channel_list": "",
+                "whitelist": "",
+                "blacklist": "",
+                "tgid_tags_file": "",
+                "rid_tags_file": "",
+                "tdma_cc": false,
+                "crypt_behavior": 2
+            }
+        ]
+    },
+    "audio": {
+        "module": "sockaudio.py",
+        "instances": [
+            {
+                "instance_name": "audio0",
+                "device_name": "default",
+                "udp_port": 23456,
+                "audio_gain": 1.0,
+                "number_channels": 1
+            }
+        ]
+    },
+    "terminal": {
+        "module": "terminal.py",
+        "terminal_type": "http:0.0.0.0:8080",
+        "curses_plot_interval": 0.1,
+        "http_plot_interval": 1.0,
+        "http_plot_directory": "../www/images",
+        "tuning_step_large": 1200,
+        "tuning_step_small": 100
+    }
+}

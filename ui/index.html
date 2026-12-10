@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=800, height=480, user-scalable=no">
+<title>piTrunker</title>
+<style>
+  :root {
+    --bg: #0d1014; --panel: #161b22; --panel2: #1e252e; --line: #2a323d;
+    --text: #e8edf2; --dim: #8b97a5; --accent: #4fb3ff; --ok: #3ccf7a;
+    --warn: #f2b33d; --bad: #ff5d5d; --hold: #b48cff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 800px; height: 480px; overflow: hidden; background: var(--bg);
+    color: var(--text); font-family: "DejaVu Sans", "Liberation Sans", sans-serif;
+    user-select: none; -webkit-user-select: none; cursor: none;
+    touch-action: manipulation;
+  }
+  .view { display: grid; grid-template-rows: 44px 1fr 92px; height: 480px; }
+  .hidden { display: none !important; }
+
+  /* top bar */
+  .top {
+    display: flex; align-items: center; gap: 12px; padding: 0 14px;
+    background: var(--panel); border-bottom: 1px solid var(--line); font-size: 15px;
+    white-space: nowrap; overflow: hidden;
+  }
+  #sysname { font-weight: bold; font-size: 17px; }
+  #siteinfo { color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
+  #lock { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+  .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--dim); flex: none; }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+  #clock { font-variant-numeric: tabular-nums; color: var(--dim); min-width: 46px; text-align: right; }
+
+  /* middle */
+  #mid { display: grid; grid-template-columns: 1fr 270px; min-height: 0; }
+  #call {
+    padding: 18px 20px; display: flex; flex-direction: column; justify-content: center;
+    gap: 10px; border-right: 1px solid var(--line); min-width: 0;
+  }
+  #call.active { background: linear-gradient(180deg, #13263a 0%, var(--bg) 100%); }
+  #call.emergency { background: linear-gradient(180deg, #3a1313 0%, var(--bg) 100%); }
+  #state { font-size: 14px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+  #call.active #state { color: var(--accent); }
+  #tag { font-size: 42px; font-weight: bold; line-height: 1.1;
+         overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #call:not(.active) #tag { color: var(--dim); font-size: 34px; }
+  #details { font-size: 18px; color: var(--dim); display: flex; gap: 18px; flex-wrap: wrap; }
+  #details b { color: var(--text); font-weight: normal; }
+  #badges { display: flex; gap: 8px; min-height: 28px; }
+  .badge { font-size: 14px; font-weight: bold; padding: 4px 10px; border-radius: 6px; }
+  .b-enc { background: var(--warn); color: #000; }
+  .b-emerg { background: var(--bad); color: #fff; }
+  .b-hold { background: var(--hold); color: #000; }
+
+  #hist { display: flex; flex-direction: column; min-height: 0; }
+  h2 { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim);
+       font-weight: normal; padding: 10px 12px 6px; }
+  #histlist { overflow: hidden; flex: 1; }
+  .row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 7px 12px;
+         border-top: 1px solid var(--line); }
+  .row:active { background: var(--panel2); }
+  .row .t { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .a { font-size: 13px; color: var(--dim); text-align: right; align-self: center; }
+  .row .n { font-size: 12px; color: var(--dim); grid-column: 1 / -1; }
+  .row.live .t { color: var(--accent); }
+  .empty { color: var(--dim); padding: 12px; font-size: 14px; }
+
+  /* bottom controls */
+  .ctl { display: flex; gap: 8px; padding: 10px; background: var(--panel);
+         border-top: 1px solid var(--line); }
+  button { font: inherit; font-size: 17px; font-weight: bold; color: var(--text);
+           background: var(--panel2); border: 1px solid var(--line); border-radius: 10px;
+           min-width: 0; cursor: none; }
+  button:active { filter: brightness(1.4); }
+  button:disabled { opacity: .35; }
+  .act { flex: 1; }
+  #btnHold.on { background: var(--hold); color: #000; border-color: var(--hold); }
+  #btnLock.arm { background: var(--bad); border-color: var(--bad); font-size: 14px; }
+  #btnSet { width: 110px; }
+  #btnListen { width: 100px; justify-content: center; align-items: center; }
+  #btnListen.on { background: var(--ok); color: #000; border-color: var(--ok); }
+  #vol { display: flex; align-items: center; gap: 6px; }
+  #vol button { width: 58px; height: 100%; font-size: 26px; }
+  #volval { width: 46px; text-align: center; font-size: 16px; font-variant-numeric: tabular-nums; }
+
+  /* settings */
+  #setBody { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; }
+  .col { padding: 4px 14px 10px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  .col + .col { border-left: 1px solid var(--line); }
+  .col h2 { padding: 8px 0 0; }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; flex: none; }
+  .seg button { flex: 1; border: 0; border-radius: 0; height: 46px; font-size: 16px; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button.on { background: var(--accent); color: #000; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+          padding: 9px 12px; font-size: 14px; color: var(--dim); line-height: 1.45; }
+  .card b { color: var(--text); font-weight: normal; font-size: 16px; }
+  .btnrow { display: flex; gap: 8px; }
+  .btnrow button { flex: 1; height: 46px; font-size: 15px; }
+  #gpsList { display: flex; flex-direction: column; gap: 6px; overflow: hidden; }
+  .dev { text-align: left; padding: 8px 12px; font-weight: normal; font-size: 14px; }
+  .dev b { display: block; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dev span { color: var(--dim); }
+  .dev.on { border-color: var(--accent); background: #14304a; }
+  #roamCard { font-size: 13px; }
+  #sysToggles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  #sysToggles button { height: 42px; font-size: 14px; overflow: hidden; text-overflow: ellipsis;
+                       white-space: nowrap; padding: 0 6px; }
+  #sysToggles button.on { background: var(--accent); color: #000; border-color: var(--accent); }
+  #sysToggles button.manage { color: var(--dim); }
+
+  /* systems view */
+  #sysBody { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; }
+  .list { overflow-y: auto; display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 1; }
+  .sysrow { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+            padding: 8px 10px; display: grid; grid-template-columns: 1fr auto; gap: 4px 8px;
+            align-items: center; font-size: 13px; color: var(--dim); }
+  .sysrow b { color: var(--text); font-size: 15px; font-weight: normal; }
+  .sysrow .btns { display: flex; gap: 6px; grid-row: 1 / span 2; grid-column: 2; }
+  .sysrow .btns button { height: 40px; min-width: 64px; font-size: 13px; padding: 0 8px; }
+  .sysrow .btns button.on { background: var(--accent); color: #000; border-color: var(--accent); }
+  .sysrow .btns button.prio-high { border-color: var(--ok); color: var(--ok); }
+  .sysrow .btns button.prio-low { color: var(--dim); }
+  .sysrow .btns button.arm { background: var(--bad); border-color: var(--bad); }
+  .sysrow .err { color: var(--warn); grid-column: 1 / -1; }
+  .sysrow input { grid-column: 1 / -1; font: inherit; font-size: 14px; padding: 6px 8px;
+                  background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; }
+  .remote-only { display: none; }
+  body.remote .remote-only { display: flex; }
+  #uploadBox { flex-direction: column; gap: 6px; }
+  #uploadBox input { font: inherit; font-size: 14px; padding: 6px 8px; background: var(--bg);
+                     color: var(--text); border: 1px solid var(--line); border-radius: 6px; }
+  body.remote, body.remote button { cursor: auto; }
+
+  /* keypad */
+  #pad { position: fixed; inset: 0; background: #000b; display: flex; align-items: center;
+         justify-content: center; }
+  #padBox { width: 470px; background: var(--panel); border: 1px solid var(--line);
+            border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  #padTitle { font-size: 14px; color: var(--dim); letter-spacing: .1em; text-transform: uppercase; }
+  #padFields { display: flex; gap: 8px; }
+  .fld { flex: 1; background: var(--bg); border: 2px solid var(--line); border-radius: 8px;
+         padding: 6px 10px; min-height: 52px; }
+  .fld.sel { border-color: var(--accent); }
+  .fld small { display: block; font-size: 11px; color: var(--dim); text-transform: uppercase; }
+  .fld div { font-size: 22px; font-variant-numeric: tabular-nums; min-height: 26px; }
+  #padMsg { font-size: 14px; min-height: 18px; color: var(--warn); }
+  #keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  #keys button { height: 50px; font-size: 22px; }
+  #padActs { display: flex; gap: 8px; }
+  #padActs button { flex: 1; height: 50px; }
+  #padOk { background: var(--accent); color: #000; border-color: var(--accent); }
+
+  #toast { position: fixed; left: 50%; bottom: 104px; transform: translateX(-50%);
+           background: #000d; border: 1px solid var(--line); padding: 8px 16px;
+           border-radius: 8px; font-size: 15px; opacity: 0; transition: opacity .2s;
+           pointer-events: none; max-width: 700px; }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<!-- ============ main view ============ -->
+<div class="view" id="mainView">
+  <div class="top">
+    <span id="sysname">—</span>
+    <span id="siteinfo"></span>
+    <span id="lock"><span class="dot" id="lockdot"></span><span id="locktext">Connecting…</span></span>
+    <span id="clock"></span>
+  </div>
+  <div id="mid">
+    <div id="call">
+      <div id="state">Scanning</div>
+      <div id="tag">—</div>
+      <div id="details"></div>
+      <div id="badges"></div>
+    </div>
+    <div id="hist">
+      <h2>Recent calls · tap to hold</h2>
+      <div id="histlist"><div class="empty">No calls yet</div></div>
+    </div>
+  </div>
+  <div class="ctl">
+    <button class="act" id="btnHold">HOLD</button>
+    <button class="act" id="btnSkip">SKIP</button>
+    <button class="act" id="btnLock">LOCKOUT</button>
+    <button id="btnSet">SETTINGS</button>
+    <button id="btnListen" class="remote-only">LISTEN</button>
+    <div id="vol">
+      <button id="volDn">−</button>
+      <span id="volval">–</span>
+      <button id="volUp">+</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ settings view ============ -->
+<div class="view hidden" id="setView" style="grid-template-rows: 44px 1fr">
+  <div class="top">
+    <span id="sysname2" style="font-weight:bold;font-size:17px">Settings</span>
+    <span style="color:var(--dim)">changes apply immediately</span>
+    <button id="btnDone" style="margin-left:auto;height:34px;width:100px;font-size:15px">DONE</button>
+  </div>
+  <div id="setBody">
+    <div class="col">
+      <h2>Location source</h2>
+      <div class="seg" id="modeSeg">
+        <button data-mode="manual">MANUAL</button>
+        <button data-mode="gps">GPS</button>
+      </div>
+
+      <div id="manualPane" style="display:flex;flex-direction:column;gap:8px">
+        <div class="card" id="manualCard"></div>
+        <div class="btnrow">
+          <button id="btnZip">ENTER ZIP</button>
+          <button id="btnLatLon">ENTER LAT / LON</button>
+        </div>
+        <div class="card" style="font-size:12px">After starting here, the scanner follows the sites it locks onto as you travel.</div>
+      </div>
+
+      <div id="gpsPane" style="display:flex;flex-direction:column;gap:8px;min-height:0">
+        <div class="card" id="gpsCard"></div>
+        <div class="btnrow"><button id="btnScan">FIND GPS RECEIVERS</button></div>
+        <div id="gpsList"></div>
+      </div>
+    </div>
+
+    <div class="col">
+      <h2>Systems · tap to turn on/off</h2>
+      <div id="sysToggles"></div>
+      <h2>Search radius</h2>
+      <div class="seg" id="radSeg"></div>
+      <h2>Roaming</h2>
+      <div class="card" id="roamCard">—</div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ systems view ============ -->
+<div class="view hidden" id="sysView" style="grid-template-rows: 44px 1fr">
+  <div class="top">
+    <span style="font-weight:bold;font-size:17px">Systems</span>
+    <span style="color:var(--dim)">RadioReference CSV format</span>
+    <button id="btnSysDone" style="margin-left:auto;height:34px;width:100px;font-size:15px">DONE</button>
+  </div>
+  <div id="sysBody">
+    <div class="col">
+      <h2>Installed</h2>
+      <div class="list" id="instList"></div>
+    </div>
+    <div class="col">
+      <h2>Add or update</h2>
+      <div class="btnrow"><button id="btnUsb">CHECK USB DRIVE</button><button id="btnRefresh">REFRESH</button></div>
+      <div class="remote-only" id="uploadBox">
+        <input type="file" id="upFiles" accept=".csv" multiple>
+        <input type="text" id="upName" placeholder="System name (optional)" maxlength="40">
+        <button id="btnUpload" style="height:40px">UPLOAD CSV FILES</button>
+      </div>
+      <div class="list" id="candList"></div>
+      <div class="card" style="font-size:12px">From RadioReference, download the system's Sites and Talkgroups CSVs
+        (<i>trs_sites_SID.csv</i>, <i>trs_tg_SID.csv</i>). Put them on a USB drive, upload them from a
+        phone or PC at this scanner's address, or copy them to ~/scanner/import.</div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ keypad ============ -->
+<div id="pad" class="hidden">
+  <div id="padBox">
+    <div id="padTitle"></div>
+    <div id="padFields"></div>
+    <div id="padMsg"></div>
+    <div id="keys"></div>
+    <div id="padActs">
+      <button id="padCancel">CANCEL</button>
+      <button id="padOk">OK</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let S = null;            // last status
+let SET = null;          // last settings
+let lockArmed = null;
+let gpsDevices = null;   // last device scan
+let scanning = false;
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+}
+function mhz(hz) { return hz ? (hz / 1e6).toFixed(4) : "—"; }
+function hex(n) { return n == null ? "?" : n.toString(16).toUpperCase(); }
+function ago(sec) {
+  if (sec < 5) return "now";
+  if (sec < 60) return Math.round(sec) + "s";
+  if (sec < 3600) return Math.round(sec / 60) + "m";
+  return Math.round(sec / 3600) + "h";
+}
+function label(c) { return c.tag && c.tag !== "Talkgroup ID " + c.tgid ? c.tag : "TG " + c.tgid; }
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 2600);
+}
+async function api(path, body) {
+  try {
+    const r = await fetch(path, body === undefined ? {cache: "no-store"} :
+      {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const j = await r.json();
+    if (!r.ok) { j._err = j.error || "Failed"; }
+    return j;
+  } catch (e) { return {_err: "UI server not responding"}; }
+}
+async function post(path, body) {
+  const j = await api(path, body);
+  if (j._err) toast(j._err);
+  return j;
+}
+
+/* ---------------- main view ---------------- */
+function render() {
+  if (!S) return;
+  const sys = S.system, call = S.call, hold = S.hold_tgid, roam = S.roam;
+  const rs = roam && roam.site;
+
+  $("sysname").textContent = rs ? rs.name : (sys && sys.name ? sys.name : "—");
+  $("siteinfo").textContent = sys && sys.cc && S.op25_up
+    ? `${(S.systems[S.current] || sys.name)} ${sys.rfss}-${sys.site} · NAC ${hex(sys.nac)} · ${mhz(sys.cc)}` : "";
+  const dot = $("lockdot");
+  if (sys && sys.locked && S.op25_up) {
+    const r = S.decode_rate;
+    dot.className = "dot " + (r >= 15 ? "ok" : "warn");
+    $("locktext").textContent = `Locked · ${Math.round(r)}/s`;
+  } else if (roam && roam.plan) {
+    dot.className = "dot warn";
+    const p = roam.plan;
+    $("locktext").textContent = `Searching ${sysShort(p.system)} · ${p.n_ccs} ch`;
+    if (!S.op25_up) $("sysname").textContent = "Starting…";
+  } else {
+    dot.className = "dot bad";
+    $("locktext").textContent = S.op25_up ? "Searching…" : "Scanner offline";
+  }
+
+  const box = $("call");
+  box.className = call ? (call.emergency ? "active emergency" : "active") : "";
+  if (call) {
+    $("state").textContent = "Receiving";
+    $("tag").textContent = label(call);
+    $("details").innerHTML =
+      `<span>TG <b>${call.tgid}</b></span>` +
+      `<span>Unit <b>${call.src ? esc(call.srctag || call.src) : "—"}</b></span>` +
+      `<span><b>${mhz(call.freq)}</b> MHz</span>`;
+  } else {
+    const last = S.history[0];
+    $("state").textContent = hold ? "Holding" : (sys && sys.locked ? "Scanning" : "Searching for a site");
+    $("tag").textContent = hold ? "TG " + hold : (last ? label(last) : "Waiting for traffic");
+    $("details").innerHTML = last && !hold
+      ? `<span>Last heard <b>${ago(S.now - last.end)}</b> ago</span>` : "";
+  }
+  let b = "";
+  if (call && call.emergency) b += '<span class="badge b-emerg">EMERGENCY</span>';
+  if (call && call.encrypted) b += '<span class="badge b-enc">ENCRYPTED</span>';
+  if (hold) b += `<span class="badge b-hold">HOLD TG ${hold}</span>`;
+  $("badges").innerHTML = b;
+
+  const list = $("histlist");
+  if (!S.history.length) {
+    list.innerHTML = '<div class="empty">No calls yet</div>';
+  } else {
+    list.innerHTML = S.history.slice(0, 7).map((h, i) => {
+      const live = i === 0 && call && call.tgid === h.tgid;
+      const dur = Math.max(1, Math.round(h.end - h.start));
+      return `<div class="row${live ? " live" : ""}" data-tgid="${h.tgid}">
+        <span class="t">${esc(label(h))}</span>
+        <span class="a">${live ? "live" : ago(S.now - h.end)}</span>
+        <span class="n">TG ${h.tgid}${h.src ? " · unit " + h.src : ""} · ${dur}s</span></div>`;
+    }).join("");
+  }
+
+  const hb = $("btnHold");
+  hb.classList.toggle("on", !!hold);
+  hb.textContent = hold ? "RELEASE" : "HOLD";
+  hb.disabled = !S.op25_up || (!hold && !call && !S.history.length);
+  $("btnSkip").disabled = !S.op25_up || !call;
+  if (!lockArmed) $("btnLock").disabled = !S.op25_up || !call;
+  $("volval").textContent = S.volume == null ? "–" : S.volume + "%";
+
+  if (!$("setView").classList.contains("hidden")) renderSettings();
+}
+
+async function poll() {
+  const j = await api("/api/status");
+  if (!j._err) { S = j; render(); }
+  else { $("lockdot").className = "dot bad"; $("locktext").textContent = "UI server offline"; }
+  setTimeout(poll, 500);
+}
+
+function hold(tgid) { return post("/api/cmd", {cmd: "hold", tgid: tgid || 0}); }
+$("btnHold").onclick = () => {
+  if (!S) return;
+  if (S.hold_tgid || S.call) hold(0);
+  else if (S.history.length) hold(S.history[0].tgid);
+};
+$("btnSkip").onclick = () => post("/api/cmd", {cmd: "skip"});
+$("btnLock").onclick = () => {
+  const btn = $("btnLock");
+  if (!lockArmed) {
+    if (!S || !S.call) return;
+    btn.dataset.tgid = S.call.tgid;
+    btn.textContent = `LOCK OUT TG ${S.call.tgid}?`;
+    btn.classList.add("arm");
+    lockArmed = setTimeout(disarm, 3000);
+  } else {
+    const tgid = +btn.dataset.tgid;
+    disarm();
+    post("/api/cmd", {cmd: "lockout", tgid}).then(j => j.ok && toast(`TG ${tgid} locked out`));
+  }
+};
+function disarm() {
+  clearTimeout(lockArmed); lockArmed = null;
+  const btn = $("btnLock"); btn.textContent = "LOCKOUT"; btn.classList.remove("arm");
+}
+$("histlist").onclick = e => {
+  const row = e.target.closest(".row");
+  if (row) hold(+row.dataset.tgid).then(j => j.ok && toast(`Holding TG ${row.dataset.tgid}`));
+};
+$("volUp").onclick = () => post("/api/volume", {delta: 5});
+$("volDn").onclick = () => post("/api/volume", {delta: -5});
+
+/* ---------------- settings view ---------------- */
+async function loadSettings() {
+  const j = await api("/api/settings");
+  if (!j._err) { SET = j; renderSettings(); }
+}
+async function saveSettings(patch, okMsg) {
+  const j = await post("/api/settings", patch);
+  if (j.ok) { SET.settings = j.settings; renderSettings(); if (okMsg) toast(okMsg); }
+  return j;
+}
+$("btnSet").onclick = () => {
+  $("mainView").classList.add("hidden"); $("setView").classList.remove("hidden");
+  loadSettings();
+};
+$("btnDone").onclick = () => {
+  $("setView").classList.add("hidden"); $("mainView").classList.remove("hidden");
+};
+
+function renderSettings() {
+  if (!SET) return;
+  const s = SET.settings, roam = S && S.roam;
+  for (const b of $("modeSeg").children) b.classList.toggle("on", b.dataset.mode === s.location_mode);
+  $("manualPane").classList.toggle("hidden", s.location_mode !== "manual");
+  $("gpsPane").classList.toggle("hidden", s.location_mode !== "gps");
+
+  const m = s.manual;
+  $("manualCard").innerHTML = m
+    ? `Entered location<br><b>${esc(m.label)}</b><br>${m.lat.toFixed(4)}, ${m.lon.toFixed(4)}`
+    : "No location entered yet.<br>Enter a ZIP code (needs internet) or latitude/longitude.";
+
+  // GPS status card
+  const g = roam && roam.gps;
+  let gtxt;
+  if (!s.gps_device) gtxt = "No GPS receiver selected. Tap FIND, then pick one.";
+  else if (!g) gtxt = `Selected: <b>${esc(devName(s.gps_device))}</b><br>Starting…`;
+  else if (g.error) gtxt = `Selected: <b>${esc(devName(s.gps_device))}</b><br>Problem: ${esc(g.error)}`;
+  else if (g.fix) gtxt = `Selected: <b>${esc(devName(s.gps_device))}</b><br>Fix: ${g.lat.toFixed(4)}, ${g.lon.toFixed(4)}${g.sats != null ? " · " + g.sats + " sats" : ""}`;
+  else gtxt = `Selected: <b>${esc(devName(s.gps_device))}</b><br>${g.nmea ? "Receiving data, waiting for a fix" : "No data yet"}${g.sats != null ? " · " + g.sats + " sats" : ""}`;
+  if (s.gps_device && !(g && g.fix)) gtxt += "<br><small>Using last known position until GPS has a fix.</small>";
+  $("gpsCard").innerHTML = gtxt;
+
+  const gl = $("gpsList");
+  if (scanning) gl.innerHTML = '<div class="empty">Looking for receivers…</div>';
+  else if (gpsDevices && !gpsDevices.length) gl.innerHTML = '<div class="empty">No USB serial devices found. Plug in the GPS and tap FIND.</div>';
+  else if (gpsDevices) gl.innerHTML = gpsDevices.slice(0, 3).map(d => {
+    const st = d.error ? esc(d.error) : d.fix ? "GPS · has fix" : d.nmea ? "GPS · no fix yet" : "no GPS data";
+    return `<button class="dev${d.path === s.gps_device ? " on" : ""}" data-path="${esc(d.path)}">
+      <b>${esc(d.name)}</b><span>${esc(d.dev)} · ${st}</span></button>`;
+  }).join("");
+
+  const keys = Object.keys(SET.systems).sort((a, b) => SET.systems[a].localeCompare(SET.systems[b]));
+  const enabled = s.systems == null ? keys : s.systems.filter(k => k in SET.systems);
+  $("sysToggles").innerHTML = keys.map(k =>
+    `<button data-sys="${k}" class="${enabled.includes(k) ? "on" : ""}">${esc(sysShort(k, SET.systems[k]))}</button>`
+  ).join("") + '<button class="manage" id="btnManage">MANAGE…</button>';
+  const rs = $("radSeg");
+  if (!rs.children.length) for (const r of SET.radius_choices) {
+    const b = document.createElement("button"); b.textContent = r + " MI"; b.dataset.r = r;
+    b.onclick = () => saveSettings({radius_mi: r}, `Search radius ${r} miles`);
+    rs.appendChild(b);
+  }
+  for (const b of rs.children) b.classList.toggle("on", +b.dataset.r === s.radius_mi);
+
+  // roaming card
+  if (!roam) { $("roamCard").textContent = "Roaming supervisor not running."; return; }
+  const src = {gps: "GPS", manual: "entered location", site: "last site locked", default: "default (none set)"};
+  const p = roam.plan, pos = roam.position;
+  let h = `Position: <b>${esc(roam.position_label || "—")}</b><br>from ${src[pos && pos.source] || "—"}<br>`;
+  h += roam.site
+    ? `On site: <b>${esc(roam.site.name)}</b> (${esc(sysShort(roam.site.system))} ${roam.site.rfss}-${roam.site.site})<br>`
+    : `Searching${roam.lost_secs ? " for " + roam.lost_secs + " s" : ""}…<br>`;
+  if (p) {
+    const ring = p.ring[1] > 1e8 ? `beyond ${Math.round(p.ring[0])} mi` : p.ring[0] ? `${Math.round(p.ring[0])}–${Math.round(p.ring[1])} mi` : `within ${Math.round(p.ring[1])} mi`;
+    h += `List: ${esc(sysShort(p.system))}, ${p.n_ccs} control ch, ${ring} (step ${p.stage + 1}/${p.stages})<br>`;
+    h += `<span style="font-size:12px">${p.sites.slice(0, 5).map(x => esc(x.name) + " " + Math.round(x.mi)).join(" · ")}</span>`;
+  }
+  $("roamCard").innerHTML = h;
+}
+function devName(path) {
+  const d = gpsDevices && gpsDevices.find(x => x.path === path);
+  return d ? d.name : path.split("/").pop();
+}
+
+$("modeSeg").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const mode = b.dataset.mode;
+  if (mode === "gps" && !gpsDevices) scanGps();
+  saveSettings({location_mode: mode}, mode === "gps" ? "Using GPS" : "Using entered location");
+};
+function sysShort(key, fallback) {
+  const r = S && S.roam && S.roam.systems && S.roam.systems[key];
+  return r ? r.short : (fallback || key);
+}
+function toggleSystem(key) {
+  const all = Object.keys(SET.systems);
+  const cur = new Set(SET.settings.systems == null ? all : SET.settings.systems);
+  cur.has(key) ? cur.delete(key) : cur.add(key);
+  return saveSettings({systems: [...cur]});
+}
+$("sysToggles").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.id === "btnManage") return openSystems();
+  toggleSystem(b.dataset.sys);
+};
+async function scanGps() {
+  scanning = true; renderSettings();
+  const j = await api("/api/gps/devices");
+  scanning = false;
+  gpsDevices = j._err ? [] : j.devices;
+  if (j._err) toast(j._err);
+  renderSettings();
+}
+$("btnScan").onclick = scanGps;
+$("gpsList").onclick = e => {
+  const b = e.target.closest(".dev"); if (!b) return;
+  saveSettings({gps_device: b.dataset.path, location_mode: "gps"}, "GPS receiver selected");
+};
+
+/* ---------------- systems view ---------------- */
+let SYSV = null, removeArmed = null;
+function showView(id) {
+  for (const v of ["mainView", "setView", "sysView"]) $(v).classList.toggle("hidden", v !== id);
+}
+async function openSystems() { showView("sysView"); await loadSystems(); }
+$("btnSysDone").onclick = async () => { showView("setView"); await loadSettings(); };
+async function loadSystems() {
+  const j = await api("/api/systems");
+  if (j._err) return toast(j._err);
+  SYSV = j; renderSystems();
+}
+function ago2(t) { return t ? new Date(t * 1000).toLocaleDateString() : "—"; }
+function renderSystems() {
+  if (!SYSV) return;
+  const remote = document.body.classList.contains("remote");
+  $("instList").innerHTML = SYSV.installed.length ? SYSV.installed.map(x => `
+    <div class="sysrow" data-key="${x.key}">
+      <b>${esc(x.name)}</b>
+      <div class="btns">
+        <button data-act="toggle" class="${x.enabled ? "on" : ""}">${x.enabled ? "ON" : "OFF"}</button>
+        <button data-act="prio" class="prio-${x.priority}" title="Priority when systems overlap">${x.priority.toUpperCase()}</button>
+        <button data-act="remove" class="${removeArmed === x.key ? "arm" : ""}">${removeArmed === x.key ? "SURE?" : "REMOVE"}</button>
+      </div>
+      <span>SID ${x.sid} · ${x.n_sites} sites · ${x.n_tgs} talkgroups<br>
+        ${x.sysid ? `WACN ${esc(x.wacn.replace("0x","").toUpperCase())} · Sys ID ${esc(x.sysid.replace("0x","").toUpperCase())}` : "IDs learned on first lock"} · updated ${ago2(x.updated)}</span>
+      ${remote ? `<input data-act="rename" value="${esc(x.name)}" maxlength="40" title="Rename, then press Enter">` : ""}
+    </div>`).join("") : '<div class="empty">No systems installed.</div>';
+  $("candList").innerHTML = SYSV.candidates.length ? SYSV.candidates.map(c => `
+    <div class="sysrow" data-sid="${c.sid}">
+      <b>${esc(c.name)}</b>
+      <div class="btns"><button data-act="import" ${c.error ? "disabled" : ""}>${c.installed ? "UPDATE" : "IMPORT"}</button></div>
+      <span>SID ${c.sid}${c.n_sites != null ? ` · ${c.n_sites} sites · ${c.n_tgs} talkgroups` : ""}</span>
+      ${c.error ? `<span class="err">${esc(c.error)}</span>` : ""}
+    </div>`).join("") : '<div class="empty">No files waiting. Check a USB drive or upload.</div>';
+}
+$("instList").onclick = async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const key = b.closest(".sysrow").dataset.key;
+  if (b.dataset.act === "toggle") {
+    if (!SET) await loadSettings();
+    await toggleSystem(key); await loadSystems();
+  } else if (b.dataset.act === "prio") {
+    const order = ["normal", "high", "low"];
+    const next = order[(order.indexOf(SYSV.installed.find(x => x.key === key).priority) + 1) % 3];
+    const j = await post("/api/settings", {priority: {[key]: next}});
+    if (j.ok) toast(`${sysShort(key)} priority: ${next}`);
+    await loadSystems();
+  } else if (b.dataset.act === "remove") {
+    if (removeArmed !== key) {
+      removeArmed = key; renderSystems();
+      setTimeout(() => { if (removeArmed === key) { removeArmed = null; renderSystems(); } }, 3000);
+      return;
+    }
+    removeArmed = null;
+    const j = await post("/api/systems/remove", {key});
+    if (j.ok) toast("System removed");
+    await loadSystems();
+  }
+};
+$("instList").addEventListener("keydown", async e => {
+  if (e.key !== "Enter" || e.target.dataset.act !== "rename") return;
+  const key = e.target.closest(".sysrow").dataset.key;
+  const j = await post("/api/systems/rename", {key, name: e.target.value});
+  if (j.ok) { toast("Renamed"); loadSystems(); }
+});
+$("candList").onclick = async e => {
+  const b = e.target.closest("button"); if (!b || b.disabled) return;
+  const sid = b.closest(".sysrow").dataset.sid;
+  b.disabled = true; b.textContent = "…";
+  const j = await post("/api/systems/import", {sid});
+  if (j.ok) toast(`${j.system.name} imported · ${j.system.n_sites} sites, ${j.system.n_tgs} talkgroups`);
+  await loadSystems();
+};
+$("btnRefresh").onclick = loadSystems;
+$("btnUsb").onclick = async () => {
+  $("btnUsb").textContent = "CHECKING…";
+  const j = await post("/api/systems/usb", {});
+  $("btnUsb").textContent = "CHECK USB DRIVE";
+  if (j.ok) toast(j.copied.length ? `Copied ${j.copied.length} file(s) from USB` : "No RadioReference CSV files on the USB drive");
+  await loadSystems();
+};
+$("btnUpload").onclick = async () => {
+  const files = [...$("upFiles").files];
+  if (!files.length) return toast("Choose the CSV files first");
+  const payload = {files: await Promise.all(files.map(async f => ({name: f.name, text: await f.text()}))),
+                   name: $("upName").value.trim()};
+  const j = await post("/api/systems/upload", payload);
+  if (j.ok) toast(j.imported.length ? "Imported " + j.imported.join(", ") : "Uploaded; add the other file of the pair");
+  $("upFiles").value = "";
+  await loadSystems();
+};
+
+/* ---------------- keypad ---------------- */
+const pad = {fields: [], sel: 0, onOk: null};
+function openPad(title, fields, onOk) {
+  pad.fields = fields.map(f => ({...f, value: f.value || ""}));
+  pad.sel = 0; pad.onOk = onOk;
+  $("padTitle").textContent = title;
+  $("padMsg").textContent = "";
+  const keys = fields.some(f => f.signed)
+    ? ["7","8","9","⌫","4","5","6","−","1","2","3","CLR","0",".","",""]
+    : ["7","8","9","⌫","4","5","6","CLR","1","2","3","","0","","",""];
+  $("keys").innerHTML = keys.map(k => k ? `<button data-k="${k}">${k}</button>` : "<span></span>").join("");
+  renderPad();
+  $("pad").classList.remove("hidden");
+}
+function renderPad() {
+  $("padFields").innerHTML = pad.fields.map((f, i) =>
+    `<div class="fld${i === pad.sel ? " sel" : ""}" data-i="${i}"><small>${f.label}</small><div>${esc(f.value)}</div></div>`).join("");
+}
+$("padFields").onclick = e => { const f = e.target.closest(".fld"); if (f) { pad.sel = +f.dataset.i; renderPad(); } };
+$("keys").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const f = pad.fields[pad.sel], k = b.dataset.k;
+  if (k === "⌫") f.value = f.value.slice(0, -1);
+  else if (k === "CLR") f.value = "";
+  else if (k === "−") f.value = f.value.startsWith("-") ? f.value.slice(1) : "-" + f.value;
+  else if (k === ".") { if (!f.value.includes(".")) f.value += "."; }
+  else if (f.value.replace(/[-.]/g, "").length < (f.max || 10)) f.value += k;
+  $("padMsg").textContent = "";
+  renderPad();
+};
+$("padCancel").onclick = () => $("pad").classList.add("hidden");
+$("padOk").onclick = async () => {
+  $("padMsg").style.color = "var(--dim)";
+  $("padMsg").textContent = "Working…";
+  const err = await pad.onOk(pad.fields.map(f => f.value));
+  if (err) { $("padMsg").style.color = "var(--warn)"; $("padMsg").textContent = err; }
+  else $("pad").classList.add("hidden");
+};
+
+$("btnZip").onclick = () => openPad("ZIP code (looked up online)", [{label: "ZIP", max: 5}], async ([zip]) => {
+  if (!/^\d{5}$/.test(zip)) return "Enter 5 digits";
+  const j = await api("/api/zip?zip=" + zip);
+  if (j._err) return j._err;
+  const r = await saveSettings({manual: {lat: j.lat, lon: j.lon, label: j.label}});
+  if (r._err) return r._err;
+  toast(`${j.label} · ${j.near}`);
+});
+$("btnLatLon").onclick = () => {
+  const m = SET && SET.settings.manual;
+  openPad("Latitude / longitude (decimal degrees)", [
+    {label: "Latitude", signed: true, value: m ? m.lat.toFixed(4) : ""},
+    {label: "Longitude (− for west)", signed: true, value: m ? m.lon.toFixed(4) : ""},
+  ], async ([la, lo]) => {
+    const lat = parseFloat(la), lon = parseFloat(lo);
+    if (isNaN(lat) || isNaN(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return "Enter both, in decimal degrees";
+    const d = await api(`/api/describe?lat=${lat}&lon=${lon}`);
+    const r = await saveSettings({manual: {lat, lon, label: d.near ? d.near : `${lat.toFixed(4)}, ${lon.toFixed(4)}`}});
+    if (r._err) return r._err;
+    toast("Location set " + (d.near || ""));
+  });
+};
+
+/* ---------------- listen in the browser ---------------- */
+// /api/audio is endless 8 kHz 16-bit mono PCM; frames are scheduled back to back
+// with a small jitter buffer that resets at each new transmission.
+let LIS = null;
+async function listen() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new Ctx();
+  await ctx.resume();
+  const me = LIS = {ctx, ctrl: null, next: 0};
+  $("btnListen").classList.add("on"); $("btnListen").textContent = "STOP";
+  while (LIS === me) {
+    me.ctrl = new AbortController();
+    try {
+      const r = await fetch("/api/audio", {signal: me.ctrl.signal, cache: "no-store"});
+      if (!r.ok) throw new Error((await r.json()).error || "HTTP " + r.status);
+      const rd = r.body.getReader();
+      let rest = new Uint8Array(0);
+      for (;;) {
+        const {value, done} = await rd.read();
+        if (done) break;
+        const buf = new Uint8Array(rest.length + value.length);
+        buf.set(rest); buf.set(value, rest.length);
+        const n = buf.length & ~1;
+        rest = buf.slice(n);
+        if (n) playPcm(me, new Int16Array(buf.buffer, 0, n / 2));
+      }
+    } catch (e) {
+      if (LIS === me && e.name !== "AbortError") toast("Audio: " + e.message);
+    }
+    if (LIS === me) await new Promise(r => setTimeout(r, 2000));   // reconnect
+  }
+}
+function playPcm(me, pcm) {
+  const ctx = me.ctx, b = ctx.createBuffer(1, pcm.length, 8000), ch = b.getChannelData(0);
+  let loud = false;
+  for (let i = 0; i < pcm.length; i++) { ch[i] = pcm[i] / 32768; if (pcm[i]) loud = true; }
+  if (!loud) return;               // idle keep-alive
+  const now = ctx.currentTime;
+  if (me.next < now + 0.02 || me.next > now + 1.5) me.next = now + 0.25;
+  const src = ctx.createBufferSource();
+  src.buffer = b; src.connect(ctx.destination); src.start(me.next);
+  me.next += b.duration;
+}
+function stopListen() {
+  const me = LIS; LIS = null;
+  if (me) { if (me.ctrl) me.ctrl.abort(); me.ctx.close(); }
+  $("btnListen").classList.remove("on"); $("btnListen").textContent = "LISTEN";
+}
+$("btnListen").onclick = () => LIS ? stopListen() : listen();
+
+/* ---------------- misc ---------------- */
+setInterval(() => {
+  const d = new Date();
+  $("clock").textContent = d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", hour12: false});
+}, 1000);
+document.addEventListener("contextmenu", e => e.preventDefault());
+if (!["127.0.0.1", "localhost"].includes(location.hostname)) document.body.classList.add("remote");
+if (location.hash === "#settings") $("btnSet").onclick();
+if (location.hash === "#systems") openSystems();
+poll();
+</script>
+</body>
+</html>

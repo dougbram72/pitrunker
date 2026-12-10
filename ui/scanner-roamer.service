@@ -1,0 +1,15 @@
+[Unit]
+Description=piTrunker roaming supervisor (picks sites, runs op25@run)
+After=network.target sound.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/scanner/ui
+ExecStart=/usr/bin/python3 -u /home/pi/scanner/ui/roamer.py
+StandardOutput=append:/home/pi/scanner/roamer.log
+StandardError=append:/home/pi/scanner/roamer.log
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

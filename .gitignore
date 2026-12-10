@@ -1,0 +1,24 @@
+# RadioReference downloads and data derived from them
+*.csv
+config/*_tags.tsv
+config/*_blacklist.txt
+config/sites.json
+systems/
+import/
+
+# Personal settings and runtime state (live on the Pi in ~/scanner)
+settings.json
+roam_state.json
+roam_status.json
+run.json
+current
+*.log
+
+# Superseded by the roamer and the Settings > Systems importer
+config/ks.json
+config/ne.json
+config/scanner-switch
+tools/rr_import.py
+
+__pycache__/
+*.pyc

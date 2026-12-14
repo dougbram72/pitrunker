@@ -21,12 +21,14 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import common as C
+import display_check
 import systems as SYS
 
 OP25_URL = "http://127.0.0.1:8080/"
 SCANNER_DIR = C.SCANNER_DIR
 UI_DIR = os.path.dirname(os.path.abspath(__file__))
 PORT = 8000
+SERVING_80 = False     # set at startup if port 80 could be opened too
 POLL_SECS = 0.5
 ZIP_URL = "https://api.zippopotam.us/us/%s"   # used only when the user looks up a ZIP
 
@@ -339,6 +341,26 @@ def clean_settings(new):
         if int(new["radius_mi"]) not in C.RADIUS_CHOICES:
             raise ValueError("bad radius")
         s["radius_mi"] = int(new["radius_mi"])
+    if "hotspot" in new:
+        if new["hotspot"] not in C.HOTSPOT_MODES:
+            raise ValueError("bad hotspot mode")
+        s["hotspot"] = new["hotspot"]
+    if "hotspot_password" in new:
+        pw = new["hotspot_password"]
+        if pw in (None, ""):
+            s["hotspot_password"] = None
+        elif not (isinstance(pw, str) and 8 <= len(pw) <= 63 and pw.isascii() and pw.isprintable()):
+            raise ValueError("Hotspot password: 8 to 63 letters, digits or symbols")
+        else:
+            s["hotspot_password"] = pw
+    if "display" in new:
+        if new["display"] not in C.DISPLAY_MODES:
+            raise ValueError("bad display mode")
+        s["display"] = new["display"]
+    if "pin" in new:
+        if new["pin"] is not None and not C.pinned_site({"pin": new["pin"]}):
+            raise ValueError("Unknown site")
+        s["pin"] = new["pin"]
     if "manual" in new:
         m = new["manual"]
         lat, lon = float(m["lat"]), float(m["lon"])
@@ -349,6 +371,146 @@ def clean_settings(new):
                        "set_time": time.time()}
         s["location_mode"] = "manual"
     return s
+
+
+def fresh_roam_status():
+    roam = C.read_json(C.STATUS_PATH)
+    return roam if roam and time.time() - roam.get("time", 0) < 10 else None
+
+
+def sites_overview():
+    """Sites near the scanner's position with their last measured signal level."""
+    s = C.load_settings()
+    roam = fresh_roam_status()
+    pos = (roam or {}).get("position") or (C.read_json(C.STATE_PATH, {}) or {}).get("position")
+    survey = C.read_json(C.SURVEY_PATH, {}) or {}
+    req = (C.read_json(C.SURVEY_REQ_PATH, {}) or {}).get("time") or 0
+    out = {"pin": s.get("pin"), "radius_mi": s.get("radius_mi"), "now": time.time(),
+           "gps": s.get("location_mode") == "gps",
+           "position_label": (roam or {}).get("position_label"), "sites": [],
+           "survey": {"time": survey.get("time"), "secs": survey.get("secs"),
+                      "error": survey.get("error"),
+                      "running": bool(roam and roam.get("state") == "measuring"),
+                      "pending": bool(roam) and req > (survey.get("request") or 0)
+                                 and time.time() - req < 120}}
+    if not pos:
+        return out
+    near = C.nearby_sites(s, pos["lat"], pos["lon"])
+    pin = C.pinned_site(s)
+    if pin and all(C.site_key(x) != s["pin"] for _, x in near):
+        d = C.miles(pos["lat"], pos["lon"], pin["lat"], pin["lon"]) if pin.get("lat") is not None else None
+        near.append((d, pin))
+    names = SYS.list_systems()
+    on = (roam or {}).get("site") if (roam or {}).get("state") == "locked" else None
+    on_key = C.site_key(on) if on else None
+    levels = survey.get("levels") or {}
+    measured = set(survey.get("sites") or [])
+    with lock:
+        live = state.get("system") or {}
+        cc_now, rate = live.get("cc"), state.get("decode_rate")
+    for d, x in near:
+        key = C.site_key(x)
+        lv = {f: levels.get("%.5f" % f) for f in x["cc"]}
+        got = [(v, f) for f, v in lv.items() if v is not None]
+        best = max(got) if got else None
+        out["sites"].append({
+            "key": key, "name": x["name"], "system": x["system"],
+            "short": names.get(x["system"], {}).get("short") or x["system"],
+            "rfss": x["rfss"], "site": x["site"], "county": x.get("county"),
+            "mi": round(d, 1) if d is not None else None, "cc": x["cc"],
+            "level": best[0] if best else None, "level_cc": best[1] if best else None,
+            "measured": key in measured,
+            "on": key == on_key, "pinned": key == s.get("pin"),
+            "cc_now": cc_now / 1e6 if key == on_key and cc_now else None,
+            "decode_rate": rate if key == on_key else None,
+        })
+    return out
+
+
+def sysinfo():
+    """Hostname, IPv4 addresses per interface, Wi-Fi network name, uptime, CPU temp."""
+    out = {"hostname": socket.gethostname(), "addrs": [], "wifi": None,
+           "uptime_s": None, "temp_c": None, "port": 80 if SERVING_80 else PORT}
+    try:
+        r = subprocess.run(["ip", "-j", "-4", "addr"], capture_output=True, text=True, timeout=3)
+        for iface in json.loads(r.stdout or "[]"):
+            if iface.get("ifname") == "lo":
+                continue
+            for a in iface.get("addr_info", []):
+                if a.get("family") == "inet" and a.get("local"):
+                    out["addrs"].append({"ifname": iface["ifname"], "ip": a["local"]})
+    except Exception:
+        pass
+    try:
+        # active Wi-Fi connection profile -> its SSID (profile names can differ, e.g. netplan-wlan0-X)
+        r = subprocess.run(["nmcli", "-t", "-f", "TYPE,NAME", "connection", "show", "--active"],
+                           capture_output=True, text=True, timeout=3)
+        for line in r.stdout.splitlines():
+            typ, _, name = line.partition(":")
+            if typ.endswith("wireless"):
+                name = name.replace("\\:", ":")
+                r = subprocess.run(["nmcli", "-t", "-g", "802-11-wireless.ssid", "connection", "show", name],
+                                   capture_output=True, text=True, timeout=3)
+                out["wifi"] = r.stdout.strip() or name
+                break
+    except Exception:
+        pass
+    try:
+        with open("/proc/uptime") as f:
+            out["uptime_s"] = int(float(f.read().split()[0]))
+    except Exception:
+        pass
+    try:
+        with open("/sys/class/thermal/thermal_zone0/temp") as f:
+            out["temp_c"] = round(int(f.read()) / 1000, 1)
+    except Exception:
+        pass
+    net = C.read_json(C.NET_STATUS_PATH)
+    out["hotspot"] = net if net and time.time() - net.get("time", 0) < 30 else None
+    try:
+        kiosk = subprocess.run(["systemctl", "is-active", "scanner-kiosk"],
+                               capture_output=True, text=True, timeout=3).stdout.strip()
+    except Exception:
+        kiosk = None
+    out["display"] = {"mode": C.load_settings().get("display") or "auto",
+                      "connected": display_check.connected_displays(),
+                      "running": kiosk == "active"}
+    return out
+
+
+def power_action(action):
+    """Reboot or power off shortly after the HTTP reply has gone out."""
+    def run():
+        time.sleep(1.5)
+        subprocess.run(["sudo", "-n", "systemctl", action])
+    threading.Thread(target=run, daemon=True).start()
+
+
+def apply_display():
+    """Re-evaluate the kiosk after the Screen setting changed (its ExecCondition
+    decides whether it runs and sets the backlight). Delayed so the reply gets
+    out first: the request may come from the kiosk itself."""
+    def run():
+        time.sleep(1.5)
+        subprocess.run(["sudo", "-n", "systemctl", "restart", "scanner-kiosk"])
+    threading.Thread(target=run, daemon=True).start()
+
+
+# Web app manifest: lets phones and PCs add the scanner to the home screen / as a
+# desktop app window. Icons are drawn by tools/make-icons.py.
+MANIFEST = {
+    "id": "/", "name": "piTrunker scanner", "short_name": "piTrunker",
+    "description": "P25 trunking scanner on a Raspberry Pi",
+    "start_url": "/", "scope": "/", "display": "standalone",
+    "background_color": "#0d1014", "theme_color": "#161b22",
+    "icons": [
+        {"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+        {"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+        {"src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+    ],
+}
+ICON_DIR = os.path.join(UI_DIR, "icons")
+ICON_RE = re.compile(r"^/(?:icons/)?([a-z0-9-]+\.png)$")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -374,6 +536,25 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        elif self.path == "/manifest.webmanifest":
+            body = json.dumps(MANIFEST).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/manifest+json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif ICON_RE.match(self.path):     # /icons/x.png, and /apple-touch-icon.png that iOS asks for
+            try:
+                with open(os.path.join(ICON_DIR, ICON_RE.match(self.path).group(1)), "rb") as f:
+                    body = f.read()
+            except OSError:
+                return self.send_json({"error": "not found"}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Cache-Control", "max-age=86400")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         elif self.path == "/api/status":
             with lock:
                 out = dict(state)
@@ -383,8 +564,7 @@ class Handler(BaseHTTPRequestHandler):
             out["volume"] = get_volume()
             out["listeners"] = len(listeners)
             out["now"] = time.time()
-            roam = C.read_json(C.STATUS_PATH)
-            out["roam"] = roam if roam and time.time() - roam.get("time", 0) < 10 else None
+            out["roam"] = fresh_roam_status()
             self.send_json(out)
         elif self.path == "/api/settings":
             self.send_json({"settings": C.load_settings(), "radius_choices": C.RADIUS_CHOICES,
@@ -393,6 +573,10 @@ class Handler(BaseHTTPRequestHandler):
             stream_audio(self)
         elif self.path == "/api/systems":
             self.send_json(systems_overview())
+        elif self.path == "/api/sites":
+            self.send_json(sites_overview())
+        elif self.path == "/api/sysinfo":
+            self.send_json(sysinfo())
         elif self.path == "/api/gps/devices":
             self.send_json({"devices": gps_devices()})
         elif self.path.startswith("/api/zip?"):
@@ -444,12 +628,28 @@ class Handler(BaseHTTPRequestHandler):
             return self.systems_post(self.path.rsplit("/", 1)[1], data)
 
         if self.path == "/api/settings":
+            old_display = C.load_settings().get("display")
             try:
                 s = clean_settings(data)
             except (ValueError, TypeError, KeyError) as e:
                 return self.send_json({"error": str(e)}, 400)
             C.save_settings(s)
+            if s.get("display") != old_display:
+                apply_display()
             return self.send_json({"ok": True, "settings": s})
+
+        if self.path == "/api/sites/survey":
+            if not fresh_roam_status():
+                return self.send_json({"error": "Roaming supervisor not running"}, 503)
+            C.write_json(C.SURVEY_REQ_PATH, {"time": time.time()})
+            return self.send_json({"ok": True})
+
+        if self.path == "/api/power":
+            action = data.get("action")
+            if action not in ("reboot", "poweroff"):
+                return self.send_json({"error": "bad action"}, 400)
+            power_action(action)
+            return self.send_json({"ok": True, "action": action})
 
         if self.path == "/api/volume":
             try:
@@ -506,4 +706,10 @@ Handler.systems_post = _systems_post
 if __name__ == "__main__":
     threading.Thread(target=poller, daemon=True).start()
     threading.Thread(target=audio_hub, daemon=True).start()
+    try:     # port 80 as well, if allowed (CAP_NET_BIND_SERVICE in scanner-ui.service)
+        web80 = ThreadingHTTPServer(("0.0.0.0", 80), Handler)
+        threading.Thread(target=web80.serve_forever, daemon=True).start()
+        SERVING_80 = True
+    except OSError as e:
+        print("port 80 not available:", e, flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

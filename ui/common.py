@@ -20,6 +20,8 @@ STATUS_PATH = os.path.join(SCANNER_DIR, "roam_status.json")   # live status for 
 BASE_CONFIG = os.path.join(SCANNER_DIR, "base.json")       # OP25 device/audio/terminal settings
 CURRENT_PATH = os.path.join(SCANNER_DIR, "current")
 RUN_CONFIG = os.path.join(SCANNER_DIR, "run.json")
+SURVEY_PATH = os.path.join(SCANNER_DIR, "survey.json")          # last signal check (roamer)
+SURVEY_REQ_PATH = os.path.join(SCANNER_DIR, "survey_req.json")  # the UI asks for a signal check
 
 RADIUS_CHOICES = (40, 60, 100)
 DEFAULT_SETTINGS = {
@@ -29,8 +31,17 @@ DEFAULT_SETTINGS = {
     "systems": None,             # enabled system keys (RadioReference SIDs); None = all
     "radius_mi": 60,
     "priority": {},              # system key -> "high" | "low" (missing = normal)
+    "hotspot": "auto",           # "auto" (only when no network), "on" (always), "off"
+    "hotspot_password": None,    # None = HOTSPOT_DEFAULT_PASSWORD
+    "display": "auto",           # "auto" (run the screen UI if a display is connected), "on", "off"
+    "pin": None,                 # site key ("4390:2-7") to stay on instead of roaming; None = roam
 }
 PRIORITIES = ("high", "normal", "low")
+HOTSPOT_MODES = ("auto", "on", "off")
+DISPLAY_MODES = ("auto", "on", "off")
+HOTSPOT_DEFAULT_PASSWORD = "pitrunker"
+HOTSPOT_ADDR = "10.42.0.1"
+NET_STATUS_PATH = "/run/pitrunker/net.json"   # written by netfallback.py (root)
 
 
 def priority_rank(settings, key):
@@ -105,6 +116,30 @@ def nearest_sites(lat, lon, systems=None, limit=None):
             out.append((miles(lat, lon, s["lat"], s["lon"]), s))
     out.sort(key=lambda x: x[0])
     return out[:limit] if limit else out
+
+
+def find_site(key):
+    """The site with this site_key, or None."""
+    sysname, _, rest = str(key or "").partition(":")
+    info = SYS.list_systems().get(sysname)
+    if not info:
+        return None
+    return next((s for s in info["sites"] if site_key(s) == key), None)
+
+
+def pinned_site(settings):
+    """The site Settings pins the scanner to, if it is still installed and usable."""
+    s = find_site((settings or {}).get("pin"))
+    return s if s and s.get("cc") else None
+
+
+def nearby_sites(settings, lat, lon, min_count=6):
+    """Sites of the enabled systems within the search radius, nearest first, as
+    (miles, site); always at least the nearest few, so the list is never empty."""
+    r = float(settings.get("radius_mi") or 60)
+    near = nearest_sites(lat, lon, enabled_systems(settings))
+    inside = [x for x in near if x[0] <= r]
+    return inside if len(inside) >= min_count else near[:min_count]
 
 
 def describe_point(lat, lon):

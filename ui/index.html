@@ -2,7 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=800, height=480, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#161b22">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <title>piTrunker</title>
 <style>
   :root {
@@ -11,13 +18,19 @@
     --warn: #f2b33d; --bad: #ff5d5d; --hold: #b48cff;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  /* The kiosk is the 800x480 touchscreen; phones and PCs get the same page at
+     their own size (narrow screens: see the max-width block at the end). */
   html, body {
-    width: 800px; height: 480px; overflow: hidden; background: var(--bg);
-    color: var(--text); font-family: "DejaVu Sans", "Liberation Sans", sans-serif;
+    width: 100%; height: 100%; overflow: hidden; background: var(--bg);
+    color: var(--text); font-family: "DejaVu Sans", "Liberation Sans", system-ui, sans-serif;
     user-select: none; -webkit-user-select: none; cursor: none;
-    touch-action: manipulation;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent;
   }
-  .view { display: grid; grid-template-rows: 44px 1fr 92px; height: 480px; }
+  .view { display: grid; grid-template-rows: 44px 1fr 92px; height: 100vh; height: 100dvh; }
+  .view.sub { grid-template-rows: 44px 1fr; }
+  .view.sub > :last-child { min-height: 0; }
+  body.remote .view.sub > :last-child { overflow-y: auto; }
+  body.remote #histlist { overflow-y: auto; }
   .hidden { display: none !important; }
 
   /* top bar */
@@ -110,6 +123,12 @@
                        white-space: nowrap; padding: 0 6px; }
   #sysToggles button.on { background: var(--accent); color: #000; border-color: var(--accent); }
   #sysToggles button.manage { color: var(--dim); }
+  #netInfo { color: var(--dim); font-size: 13px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; }
+  #netInfo b { color: var(--text); font-weight: normal; font-size: 15px; }
+  #powerMsg { position: fixed; inset: 0; background: #000; display: flex; flex-direction: column;
+              align-items: center; justify-content: center; gap: 12px; text-align: center;
+              font-size: 26px; z-index: 10; }
+  #powerMsg small { font-size: 16px; color: var(--dim); max-width: 600px; }
 
   /* systems view */
   #sysBody { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; }
@@ -158,13 +177,109 @@
            border-radius: 8px; font-size: 15px; opacity: 0; transition: opacity .2s;
            pointer-events: none; max-width: 700px; }
   #toast.show { opacity: 1; }
+
+  /* device view */
+  #devBody { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; }
+  .seg button.arm, .btnrow button.arm { background: var(--bad); border-color: var(--bad); color: #fff; }
+  #hsPwRow { display: none; gap: 8px; }
+  body.remote #hsPwRow { display: flex; }
+  #hsPwRow input { flex: 1; min-width: 0; font: inherit; font-size: 15px; padding: 6px 10px; background: var(--bg);
+                   color: var(--text); border: 1px solid var(--line); border-radius: 8px; user-select: text; }
+  #hsPwRow button { width: 90px; height: 42px; font-size: 14px; }
+  .card .mono { font-family: "DejaVu Sans Mono", ui-monospace, monospace; color: var(--text); font-size: 15px; }
+  .card small { font-size: 12px; }
+  #devPower button { height: 46px; }
+  .remote-block { display: none; }
+  body.remote .remote-block { display: block; }
+  #installCard ol { margin: 4px 0 2px 20px; }
+  #installCard li { margin: 2px 0; }
+  #installCard b { font-size: 14px; }
+
+  /* sites view */
+  #pinTag { font-size: 12px; padding: 3px 7px; flex: none; }
+  /* both ways into the sites view look like buttons */
+  #btnSites { border: 2px solid var(--accent); color: var(--accent); }
+  #sysname { border: 2px solid var(--accent); border-radius: 8px; padding: 2px 10px; flex: none;
+             max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+  #sysname::after { content: " ▾"; color: var(--accent); font-size: 14px; }
+  #mainTop:active #sysname { background: var(--panel2); }
+  #siteBody { display: flex; flex-direction: column; min-height: 0; padding: 6px 14px 10px; gap: 6px; }
+  #siteNote { font-size: 13px; color: var(--dim); line-height: 1.35; flex: none; }
+  #siteNote b { color: var(--text); font-weight: normal; }
+  #siteList { gap: 5px; }
+  .siterow { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+             padding: 6px 10px; display: grid; grid-template-columns: 62px 1fr auto; gap: 0 10px;
+             align-items: center; font-size: 13px; color: var(--dim); flex: none; }
+  .siterow:active { background: var(--panel2); }
+  .siterow.on { border-color: var(--ok); }
+  .siterow.pinned { border-color: var(--hold); background: #241c33; }
+  .siterow .nm { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 1.35; }
+  .siterow .nm b { color: var(--text); font-size: 16px; font-weight: normal; }
+  .siterow .nm .cc { font-variant-numeric: tabular-nums; }
+  .siterow .nm .cc u { text-decoration: none; color: var(--text); }
+  .siterow .rt { text-align: right; white-space: nowrap; line-height: 1.5; }
+  .siterow .rt .badge { display: inline-block; font-size: 11px; padding: 2px 6px; }
+  .b-on { background: var(--ok); color: #000; }
+  .sig { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .bars { display: flex; align-items: flex-end; gap: 3px; height: 20px; }
+  .bars i { width: 7px; background: var(--line); border-radius: 1px; }
+  .bars i:nth-child(1) { height: 5px; } .bars i:nth-child(2) { height: 10px; }
+  .bars i:nth-child(3) { height: 15px; } .bars i:nth-child(4) { height: 20px; }
+  .bars.s1 i:nth-child(-n+1) { background: var(--bad); }
+  .bars.s2 i:nth-child(-n+2) { background: var(--warn); }
+  .bars.s3 i:nth-child(-n+3), .bars.s4 i:nth-child(-n+4) { background: var(--ok); }
+  .sig small { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text); }
+  .sig small.none { color: var(--dim); }
+  #btnMeasure.busy { color: var(--warn); }
+  #btnAuto.on { background: var(--accent); color: #000; border-color: var(--accent); }
+
+  /* ---------- phones and other narrow screens ---------- */
+  @media (max-width: 700px) {
+    .view, .view.sub { grid-template-rows: auto 1fr auto; }
+    .view.sub { grid-template-rows: auto 1fr; }
+    .top { flex-wrap: wrap; row-gap: 2px; padding: 8px 12px; padding-top: calc(8px + env(safe-area-inset-top));
+           min-height: 44px; white-space: normal; }
+    #siteinfo { order: 5; flex-basis: 100%; font-size: 13px; white-space: nowrap; }
+    #mid { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+    #call { border-right: 0; border-bottom: 1px solid var(--line); padding: 14px 16px; gap: 8px; }
+    #tag { font-size: 30px; white-space: normal; overflow-wrap: anywhere;
+           display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    #call:not(.active) #tag { font-size: 25px; }
+    #details { font-size: 15px; gap: 6px 14px; }
+    #badges { min-height: 0; }
+    .row { padding: 9px 14px; }
+    .ctl { flex-wrap: wrap; padding: 8px; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+    .ctl .act { flex: 1 1 28%; height: 54px; }
+    #btnListen { order: 4; flex: 1 1 0; min-width: 84px; width: auto; height: 54px; font-size: 18px; }
+    #btnSet { order: 5; flex: 0 0 92px; width: auto; height: 54px; font-size: 14px; }
+    #vol { order: 6; height: 54px; gap: 4px; }
+    #vol button { width: 46px; }
+    #volval { width: 40px; font-size: 14px; }
+    #siteBody { padding: 6px 10px 14px; }
+    #siteView .list { overflow: visible; }
+    .siterow { grid-template-columns: 54px 1fr auto; padding: 8px; }
+    #setBody, #sysBody, #devBody { grid-template-columns: 1fr; align-content: start;
+                                   padding-bottom: env(safe-area-inset-bottom); }
+    .col + .col { border-left: 0; border-top: 1px solid var(--line); }
+    .col { padding: 4px 12px 14px; }
+    .list, #gpsList { overflow: visible; flex: none; }
+    #sysToggles { grid-template-columns: repeat(2, 1fr); }
+    #netInfo { order: 5; flex-basis: 100%; }
+    .top button { flex: none; }
+    #padBox { width: min(470px, 94vw); }
+    #keys button { height: 56px; }
+    #toast { bottom: 150px; max-width: 90vw; }
+    #powerMsg small { max-width: 90vw; }
+    .seg button { height: 50px; }
+  }
 </style>
 </head>
 <body>
 
 <!-- ============ main view ============ -->
 <div class="view" id="mainView">
-  <div class="top">
+  <div class="top" id="mainTop">
+    <span id="pinTag" class="badge b-hold hidden">PINNED</span>
     <span id="sysname">—</span>
     <span id="siteinfo"></span>
     <span id="lock"><span class="dot" id="lockdot"></span><span id="locktext">Connecting…</span></span>
@@ -197,11 +312,13 @@
 </div>
 
 <!-- ============ settings view ============ -->
-<div class="view hidden" id="setView" style="grid-template-rows: 44px 1fr">
+<div class="view sub hidden" id="setView">
   <div class="top">
     <span id="sysname2" style="font-weight:bold;font-size:17px">Settings</span>
-    <span style="color:var(--dim)">changes apply immediately</span>
-    <button id="btnDone" style="margin-left:auto;height:34px;width:100px;font-size:15px">DONE</button>
+    <span id="netInfo">—</span>
+    <button id="btnSites" style="margin-left:auto;height:34px;width:90px;font-size:14px">SITES…</button>
+    <button id="btnDev" style="height:34px;width:150px;font-size:14px">WI-FI · SCREEN…</button>
+    <button id="btnDone" style="height:34px;width:90px;font-size:15px">DONE</button>
   </div>
   <div id="setBody">
     <div class="col">
@@ -217,7 +334,6 @@
           <button id="btnZip">ENTER ZIP</button>
           <button id="btnLatLon">ENTER LAT / LON</button>
         </div>
-        <div class="card" style="font-size:12px">After starting here, the scanner follows the sites it locks onto as you travel.</div>
       </div>
 
       <div id="gpsPane" style="display:flex;flex-direction:column;gap:8px;min-height:0">
@@ -239,7 +355,7 @@
 </div>
 
 <!-- ============ systems view ============ -->
-<div class="view hidden" id="sysView" style="grid-template-rows: 44px 1fr">
+<div class="view sub hidden" id="sysView">
   <div class="top">
     <span style="font-weight:bold;font-size:17px">Systems</span>
     <span style="color:var(--dim)">RadioReference CSV format</span>
@@ -266,6 +382,62 @@
   </div>
 </div>
 
+<!-- ============ sites view: signal check and pinning a site ============ -->
+<div class="view sub hidden" id="siteView">
+  <div class="top">
+    <span style="font-weight:bold;font-size:17px">Sites</span>
+    <span id="siteMode" style="color:var(--dim);overflow:hidden;text-overflow:ellipsis">—</span>
+    <button id="btnMeasure" style="margin-left:auto;height:34px;width:150px;font-size:14px">CHECK SIGNAL</button>
+    <button id="btnAuto" style="height:34px;width:110px;font-size:14px">AUTO ROAM</button>
+    <button id="btnSiteDone" style="height:34px;width:90px;font-size:15px">DONE</button>
+  </div>
+  <div id="siteBody">
+    <div id="siteNote">—</div>
+    <div class="list" id="siteList"></div>
+  </div>
+</div>
+
+<!-- ============ device view: hotspot, screen, power ============ -->
+<div class="view sub hidden" id="devView">
+  <div class="top">
+    <span style="font-weight:bold;font-size:17px">Wi-Fi · Screen · Power</span>
+    <button id="btnDevDone" style="margin-left:auto;height:34px;width:100px;font-size:15px">DONE</button>
+  </div>
+  <div id="devBody">
+    <div class="col">
+      <h2>Wi-Fi hotspot</h2>
+      <div class="seg" id="hsSeg">
+        <button data-v="auto">AUTO</button>
+        <button data-v="on">ALWAYS ON</button>
+        <button data-v="off">OFF</button>
+      </div>
+      <div class="card" id="hsCard">—</div>
+      <div id="hsPwRow">
+        <input type="text" id="hsPw" placeholder="New hotspot password" maxlength="63" autocomplete="off" spellcheck="false">
+        <button id="btnHsPw">SAVE</button>
+      </div>
+      <h2>Open from a phone or PC</h2>
+      <div class="card" id="addrCard">—</div>
+      <h2 class="remote-block">Install as an app</h2>
+      <div class="card remote-block" id="installCard"></div>
+    </div>
+    <div class="col">
+      <h2>Screen</h2>
+      <div class="seg" id="dispSeg">
+        <button data-v="auto">AUTO</button>
+        <button data-v="on">ON</button>
+        <button data-v="off">OFF</button>
+      </div>
+      <div class="card" id="dispCard">—</div>
+      <h2>Power</h2>
+      <div class="btnrow" id="devPower">
+        <button data-act="reboot">RESTART</button>
+        <button data-act="poweroff">SHUT DOWN</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- ============ keypad ============ -->
 <div id="pad" class="hidden">
   <div id="padBox">
@@ -279,6 +451,8 @@
     </div>
   </div>
 </div>
+
+<div id="powerMsg" class="hidden"><div id="powerTitle"></div><small id="powerSub"></small></div>
 
 <div id="toast"></div>
 
@@ -330,8 +504,19 @@ function render() {
   $("sysname").textContent = rs ? rs.name : (sys && sys.name ? sys.name : "—");
   $("siteinfo").textContent = sys && sys.cc && S.op25_up
     ? `${(S.systems[S.current] || sys.name)} ${sys.rfss}-${sys.site} · NAC ${hex(sys.nac)} · ${mhz(sys.cc)}` : "";
+  $("pinTag").classList.toggle("hidden", !(roam && roam.plan && roam.plan.pinned));
+  const rel = roam && roam.pin_released;
+  if (rel && rel.time !== render.relSeen) {
+    if (render.relSeen !== undefined && S.now - rel.time < 60)
+      toast(`Left ${rel.name}'s area (${rel.mi} mi): roaming again`);
+    render.relSeen = rel.time;
+  }
+  if (!rel && render.relSeen === undefined) render.relSeen = null;
   const dot = $("lockdot");
-  if (sys && sys.locked && S.op25_up) {
+  if (roam && roam.state === "measuring") {
+    dot.className = "dot warn";
+    $("locktext").textContent = "Checking signal…";
+  } else if (sys && sys.locked && S.op25_up) {
     const r = S.decode_rate;
     dot.className = "dot " + (r >= 15 ? "ok" : "warn");
     $("locktext").textContent = `Locked · ${Math.round(r)}/s`;
@@ -371,7 +556,7 @@ function render() {
   if (!S.history.length) {
     list.innerHTML = '<div class="empty">No calls yet</div>';
   } else {
-    list.innerHTML = S.history.slice(0, 7).map((h, i) => {
+    list.innerHTML = S.history.slice(0, isRemote() ? 10 : 7).map((h, i) => {
       const live = i === 0 && call && call.tgid === h.tgid;
       const dur = Math.max(1, Math.round(h.end - h.start));
       return `<div class="row${live ? " live" : ""}" data-tgid="${h.tgid}">
@@ -443,11 +628,215 @@ async function saveSettings(patch, okMsg) {
 }
 $("btnSet").onclick = () => {
   $("mainView").classList.add("hidden"); $("setView").classList.remove("hidden");
-  loadSettings();
+  loadSettings(); loadSysinfo();
 };
 $("btnDone").onclick = () => {
   $("setView").classList.add("hidden"); $("mainView").classList.remove("hidden");
 };
+
+/* ---------------- this scanner: address + power ---------------- */
+async function loadSysinfo() {
+  const j = await api("/api/sysinfo");
+  if (j._err) { $("netInfo").textContent = j._err; return; }
+  // line 1: address(es) to type into a phone/PC browser; line 2: network + health
+  const port = j.port && j.port !== 80 ? ":" + j.port : "";
+  const ip = j.addrs.length ? j.addrs.map(a => `<b>${esc(a.ip)}${port}</b>`).join(" · ") : "<b>No network</b>";
+  const extra = [];
+  const hs = j.hotspot;
+  if (hs && hs.active) extra.push("Hotspot " + esc(hs.ssid));
+  else if (j.wifi) extra.push("Wi-Fi " + esc(j.wifi));
+  else if (j.addrs.some(a => a.ifname.startsWith("eth"))) extra.push("Ethernet");
+  if (j.temp_c != null) extra.push(j.temp_c.toFixed(0) + " °C");
+  if (j.uptime_s != null) {
+    const d = Math.floor(j.uptime_s / 86400), hh = Math.floor(j.uptime_s % 86400 / 3600), mm = Math.floor(j.uptime_s % 3600 / 60);
+    extra.push("up " + (d ? d + "d " : "") + hh + "h " + mm + "m");
+  }
+  $("netInfo").innerHTML = ip + "<br>" + extra.join(" · ");
+  SYSI = j;
+  renderDevice();
+}
+let SYSI = null;   // last /api/sysinfo
+setInterval(() => {
+  if (!$("setView").classList.contains("hidden")) loadSysinfo();
+}, 10000);
+setInterval(() => {      // hotspot / screen state changes within seconds
+  if (!$("devView").classList.contains("hidden")) loadSysinfo();
+}, 3000);
+
+/* ---------------- device view: hotspot + screen ---------------- */
+$("btnDev").onclick = async () => { showView("devView"); if (!SET) await loadSettings(); loadSysinfo(); };
+$("btnDevDone").onclick = () => { disarmSeg(); showView("setView"); loadSysinfo(); };
+
+// Changes that can cut this screen or this browser off from the scanner need a second tap.
+let segArmed = null;
+function disarmSeg() {
+  if (!segArmed) return;
+  clearTimeout(segArmed.timer);
+  segArmed.classList.remove("arm");
+  segArmed.textContent = segArmed.dataset.label;
+  segArmed = null;
+}
+function confirmTap(btn, msg) {
+  if (segArmed === btn) { disarmSeg(); return true; }
+  disarmSeg();
+  segArmed = btn;
+  btn.dataset.label = btn.textContent;
+  btn.textContent = "TAP TO CONFIRM";
+  btn.classList.add("arm");
+  btn.timer = setTimeout(disarmSeg, 5000);
+  toast(msg);
+  return false;
+}
+const isRemote = () => document.body.classList.contains("remote");
+function reachUrls() {
+  const j = SYSI; if (!j) return [];
+  const port = j.port && j.port !== 80 ? ":" + j.port : "";
+  const urls = [`http://${j.hostname}.local${port}`];
+  for (const a of j.addrs) urls.push(`http://${a.ip}${port}`);
+  return urls;
+}
+
+$("hsSeg").onclick = e => {
+  const b = e.target.closest("button"); if (!b || !SET) return;
+  const v = b.dataset.v, cur = SET.settings.hotspot || "auto";
+  if (v === cur) return disarmSeg();
+  const hs = SYSI && SYSI.hotspot;
+  // ALWAYS ON takes Wi-Fi off the network it is on; OFF drops phones on the hotspot
+  if (v === "on" && SYSI && SYSI.wifi && !(hs && hs.active) &&
+      !confirmTap(b, `The scanner leaves Wi-Fi "${SYSI.wifi}"; join its hotspot to reach it`)) return;
+  if (v === "off" && hs && hs.active && isRemote() &&
+      !confirmTap(b, "Phones on the hotspot, including this one, will lose the scanner")) return;
+  disarmSeg();
+  saveSettings({hotspot: v}, {auto: "Hotspot: when no network", on: "Hotspot: always on", off: "Hotspot off"}[v])
+    .then(() => setTimeout(loadSysinfo, 1500));
+};
+$("btnHsPw").onclick = async () => {
+  const pw = $("hsPw").value;
+  if (pw && (pw.length < 8 || pw.length > 63)) return toast("Use 8 to 63 characters");
+  const j = await saveSettings({hotspot_password: pw || null}, pw ? "Hotspot password changed" : "Hotspot password reset");
+  if (j.ok) { $("hsPw").value = ""; setTimeout(loadSysinfo, 1500); }
+};
+
+$("dispSeg").onclick = e => {
+  const b = e.target.closest("button"); if (!b || !SET) return;
+  const v = b.dataset.v, cur = SET.settings.display || "auto";
+  if (v === cur) return disarmSeg();
+  const willBeOff = v === "off" || (v === "auto" && SYSI && !SYSI.display.connected.length);
+  if (willBeOff && !isRemote() &&
+      !confirmTap(b, "The screen turns off. Turn it back on from a phone or PC: " + (reachUrls()[0] || ""))) return;
+  disarmSeg();
+  saveSettings({display: v}, {auto: "Screen: when connected", on: "Screen: always on", off: "Screen off"}[v])
+    .then(() => setTimeout(loadSysinfo, 4000));
+};
+
+function renderDevice() {
+  if (!SET || !SYSI) return;
+  const s = SET.settings, j = SYSI, hs = j.hotspot;
+  for (const b of $("hsSeg").children) if (b !== segArmed) b.classList.toggle("on", b.dataset.v === (s.hotspot || "auto"));
+  for (const b of $("dispSeg").children) if (b !== segArmed) b.classList.toggle("on", b.dataset.v === (s.display || "auto"));
+
+  let h;
+  if (!hs) h = "Hotspot service not running.";
+  else {
+    const join = `Network <span class="mono">${esc(hs.ssid)}</span><br>Password <span class="mono">${esc(hs.password)}</span>`;
+    if (hs.active) {
+      h = `<b>On</b> · ${hs.clients} connected<br>${join}<br>Then open <span class="mono">http://${esc(hs.address)}</span>`;
+    } else {
+      h = `<b>Off</b> · ${esc(hs.state)}<br>${join}`;
+      if ((s.hotspot || "auto") === "auto")
+        h += "<br><small>Starts when no known Wi-Fi or Ethernet is found; known Wi-Fi is retried every 5 min while nobody is on it.</small>";
+    }
+    if (hs.error) h += `<br><small style="color:var(--warn)">${esc(hs.error)}</small>`;
+    if (!s.hotspot_password) h += "<br><small>Default password" + (isRemote() ? "; change it below." : "; change it from a phone or PC.") + "</small>";
+  }
+  $("hsCard").innerHTML = h;
+
+  if (isRemote()) $("installCard").innerHTML = installSteps();
+  $("addrCard").innerHTML = reachUrls().map(u => `<span class="mono">${esc(u)}</span>`).join("<br>") +
+    (isRemote() ? "<br><small>LISTEN on the main screen plays the audio on this device.</small>" : "");
+
+  const d = j.display, conn = d.connected.length ? d.connected.join(", ") : "none";
+  let dt = `Display detected: <b>${esc(conn)}</b><br>Screen UI ${d.running ? "<b>running</b>" : "stopped"}`;
+  if (d.mode === "auto") dt += "<br><small>AUTO runs the screen UI only if a display is connected at boot, so the same card works with or without a screen.</small>";
+  if (d.mode === "off") dt += "<br><small>No screen UI and backlight off; the scanner keeps running. Use a phone or PC to control it.</small>";
+  $("dispCard").innerHTML = dt;
+}
+
+/* ---------------- install as an app (home screen / desktop window) ---------------- */
+// The scanner is plain HTTP on the local network, so browsers offer "add to home
+// screen" / "create shortcut" rather than a full install; the steps differ per browser.
+const ua = navigator.userAgent;
+const isApp = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+function installSteps() {
+  if (isApp()) return "<b>Running as an app.</b> Remove it like any other app.";
+  let steps, note = "";
+  if (/SamsungBrowser/.test(ua)) {
+    steps = ["Tap the <b>☰</b> menu (bottom right)", "<b>Add page to</b> → <b>Home screen</b>"];
+  } else if (/Android/.test(ua)) {
+    steps = ["Tap Chrome's <b>⋮</b> menu (top right)", "<b>Add to home screen</b> → <b>Create shortcut</b> → <b>Add</b>"];
+    note = "The icon opens the scanner in a Chrome tab (browsers keep full app windows for HTTPS sites).";
+  } else if (/iPhone|iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) {
+    steps = ["Tap <b>Share</b> (square with an arrow)", "<b>Add to Home Screen</b> → <b>Add</b>"];
+  } else if (/Edg\//.test(ua)) {
+    steps = ["Open Edge's <b>…</b> menu", "<b>Apps</b> → <b>Install this site as an app</b>",
+             "If that is missing: <b>More tools</b> → <b>Pin to taskbar</b>"];
+  } else if (/Chrome\//.test(ua)) {
+    steps = ["Open Chrome's <b>⋮</b> menu", "<b>Cast, save, and share</b> → <b>Install page as app…</b>",
+             "Older Chrome: <b>Create shortcut…</b>, tick <b>Open as window</b>"];
+    note = "It opens in its own window, like an app.";
+  } else {
+    return "Use your browser's <b>bookmark</b> or <b>add to home screen</b> option for this page.";
+  }
+  return `<ol>${steps.map(s => `<li>${s}</li>`).join("")}</ol>` + (note ? `<small>${note}</small>` : "") +
+         `<br><small>The icon keeps this page's address (${esc(location.host)}). If ` +
+         `<span class="mono" style="font-size:12px">${esc((SYSI && SYSI.hostname) || "pitrunker")}.local</span> works on this device, add it from there so it survives IP changes.</small>`;
+}
+$("installCard").innerHTML = installSteps();
+function installTip() {      // once per device, in a browser that isn't already the app
+  try {
+    if (!isRemote() || isApp() || localStorage.getItem("installTip")) return;
+    localStorage.setItem("installTip", "1");
+  } catch (e) { return; }
+  setTimeout(() => toast("Tip: add piTrunker to your home screen. Settings → WI-FI · SCREEN shows how."), 2500);
+}
+
+let powerArmed = null;
+function disarmPower() {
+  clearTimeout(powerArmed); powerArmed = null;
+  for (const b of $("devPower").children) {
+    b.classList.remove("arm");
+    b.textContent = b.dataset.act === "reboot" ? "RESTART" : "SHUT DOWN";
+  }
+}
+$("devPower").onclick = async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (!b.classList.contains("arm")) {      // first tap arms, second tap within 4 s confirms
+    disarmPower();
+    b.classList.add("arm");
+    b.textContent = "TAP TO CONFIRM";
+    powerArmed = setTimeout(disarmPower, 4000);
+    return;
+  }
+  const act = b.dataset.act;
+  disarmPower();
+  const j = await post("/api/power", {action: act});
+  if (!j.ok) return toast(j._err || j.error || "Failed");
+  if (LIS) stopListen();
+  $("powerTitle").textContent = act === "reboot" ? "Restarting…" : "Shutting down…";
+  $("powerSub").textContent = act === "reboot"
+    ? "The scanner will be back in about a minute."
+    : "Wait until the green light on the Pi stops flashing (about 15 seconds) before unplugging power.";
+  $("powerMsg").classList.remove("hidden");
+  if (act === "reboot") waitForReturn();
+};
+async function waitForReturn() {
+  // remote browsers reload once the server answers again (the kiosk relaunches itself)
+  await new Promise(r => setTimeout(r, 20000));
+  for (;;) {
+    try { const r = await fetch("/api/sysinfo", {cache: "no-store"}); if (r.ok) return location.reload(); } catch (e) {}
+    await new Promise(r => setTimeout(r, 3000));
+  }
+}
 
 function renderSettings() {
   if (!SET) return;
@@ -458,7 +847,8 @@ function renderSettings() {
 
   const m = s.manual;
   $("manualCard").innerHTML = m
-    ? `Entered location<br><b>${esc(m.label)}</b><br>${m.lat.toFixed(4)}, ${m.lon.toFixed(4)}`
+    ? `Entered location<br><b>${esc(m.label)}</b><br>${m.lat.toFixed(4)}, ${m.lon.toFixed(4)}` +
+      `<br><small>Starting point only; the scanner then follows the sites it locks onto.</small>`
     : "No location entered yet.<br>Enter a ZIP code (needs internet) or latitude/longitude.";
 
   // GPS status card
@@ -502,7 +892,11 @@ function renderSettings() {
   h += roam.site
     ? `On site: <b>${esc(roam.site.name)}</b> (${esc(sysShort(roam.site.system))} ${roam.site.rfss}-${roam.site.site})<br>`
     : `Searching${roam.lost_secs ? " for " + roam.lost_secs + " s" : ""}…<br>`;
-  if (p) {
+  if (p && p.pinned) {
+    const x = p.sites[0] || {};
+    h += `<span style="color:var(--hold)">Pinned to <b>${esc(x.name || "—")}</b></span>, ${p.n_ccs} control ch${x.mi != null ? ", " + Math.round(x.mi) + " mi" : ""}<br>`;
+    h += `<span style="font-size:12px">Not roaming${s.location_mode === "gps" ? " until GPS leaves the search radius" : ""}. SITES → AUTO ROAM roams again.</span>`;
+  } else if (p) {
     const ring = p.ring[1] > 1e8 ? `beyond ${Math.round(p.ring[0])} mi` : p.ring[0] ? `${Math.round(p.ring[0])}–${Math.round(p.ring[1])} mi` : `within ${Math.round(p.ring[1])} mi`;
     h += `List: ${esc(sysShort(p.system))}, ${p.n_ccs} control ch, ${ring} (step ${p.stage + 1}/${p.stages})<br>`;
     h += `<span style="font-size:12px">${p.sites.slice(0, 5).map(x => esc(x.name) + " " + Math.round(x.mi)).join(" · ")}</span>`;
@@ -552,7 +946,7 @@ $("gpsList").onclick = e => {
 /* ---------------- systems view ---------------- */
 let SYSV = null, removeArmed = null;
 function showView(id) {
-  for (const v of ["mainView", "setView", "sysView"]) $(v).classList.toggle("hidden", v !== id);
+  for (const v of ["mainView", "setView", "sysView", "devView", "siteView"]) $(v).classList.toggle("hidden", v !== id);
 }
 async function openSystems() { showView("sysView"); await loadSystems(); }
 $("btnSysDone").onclick = async () => { showView("setView"); await loadSettings(); };
@@ -640,6 +1034,71 @@ $("btnUpload").onclick = async () => {
   if (j.ok) toast(j.imported.length ? "Imported " + j.imported.join(", ") : "Uploaded; add the other file of the pair");
   $("upFiles").value = "";
   await loadSystems();
+};
+
+/* ---------------- sites view: signal check, pin a site ---------------- */
+// The signal check pauses OP25 so rtl_power can measure each control channel's
+// level above the noise floor; tapping a site pins the scanner to it.
+let SITES = null, sitesBack = "mainView";
+function openSites(back) { sitesBack = back; showView("siteView"); loadSites(); }
+$("mainTop").onclick = () => openSites("mainView");
+$("btnSites").onclick = () => openSites("setView");
+$("btnSiteDone").onclick = () => { showView(sitesBack); if (sitesBack === "setView") loadSettings(); };
+async function loadSites() {
+  const j = await api("/api/sites");
+  if (j._err) return toast(j._err);
+  SITES = j; renderSites();
+}
+setInterval(() => { if (!$("siteView").classList.contains("hidden")) loadSites(); }, 2000);
+function sigBars(db) { return db == null ? 0 : db >= 20 ? 4 : db >= 14 ? 3 : db >= 8 ? 2 : db >= 4 ? 1 : 0; }
+function renderSites() {
+  const j = SITES; if (!j) return;
+  const sv = j.survey, busy = sv.running || sv.pending;
+  const pinSite = j.sites.find(x => x.pinned);
+  $("siteMode").innerHTML = j.pin
+    ? `Pinned to <b style="color:var(--hold);font-weight:normal">${esc(pinSite ? pinSite.name : j.pin)}</b>` : "Roaming automatically";
+  $("btnAuto").classList.toggle("on", !j.pin);
+  $("btnAuto").disabled = !j.pin;
+  const mb = $("btnMeasure");
+  mb.textContent = busy ? "CHECKING…" : "CHECK SIGNAL";
+  mb.classList.toggle("busy", busy); mb.disabled = busy;
+
+  let n = `Within ${j.radius_mi} mi of <b>${esc(j.position_label || "unknown position")}</b>. `;
+  if (busy) n += "Measuring now; audio pauses for a few seconds.";
+  else if (sv.error) n += `<span style="color:var(--warn)">Signal check failed: ${esc(sv.error)}</span>`;
+  else if (sv.time) n += `Signal measured ${ago(j.now - sv.time)}${j.now - sv.time < 5 ? "" : " ago"}, in dB above the noise floor.`;
+  else n += "CHECK SIGNAL measures each site (audio pauses briefly).";
+  n += " Tap a site to stay on it" + (j.gps ? " until GPS leaves the search radius." : ".");
+  $("siteNote").innerHTML = n;
+
+  const rows = [...j.sites].sort((a, b) => (b.level ?? -99) - (a.level ?? -99) || (a.mi ?? 1e9) - (b.mi ?? 1e9));
+  $("siteList").innerHTML = rows.length ? rows.map(x => {
+    const hl = x.cc_now ?? x.level_cc;
+    const ccs = x.cc.map(f => hl != null && Math.abs(f - hl) < 1e-4 ? `<u>${f.toFixed(4)}</u>` : f.toFixed(4)).join(" · ");
+    const lv = x.level == null ? '<small class="none">—</small>'
+      : `<small>${x.level >= 0 ? "+" : ""}${x.level.toFixed(0)} dB</small>`;
+    return `<div class="siterow${x.on ? " on" : ""}${x.pinned ? " pinned" : ""}" data-key="${esc(x.key)}">
+      <div class="sig"><span class="bars s${sigBars(x.level)}"><i></i><i></i><i></i><i></i></span>${lv}</div>
+      <div class="nm"><b>${esc(x.name)}</b> · ${esc(x.short)} ${x.rfss}-${x.site}${x.county ? " · " + esc(x.county) : ""}<br>
+        <span class="cc">${ccs}</span>${x.decode_rate != null ? ` · decoding ${Math.round(x.decode_rate)}/s` : ""}</div>
+      <div class="rt">${x.mi != null ? Math.round(x.mi) + " mi" : ""}<br>${x.pinned ? '<span class="badge b-hold">PINNED</span> ' : ""}${x.on ? '<span class="badge b-on">ON SITE</span>' : ""}</div>
+    </div>`;
+  }).join("") : '<div class="empty">No position yet, so no nearby sites.</div>';
+}
+$("siteList").onclick = async e => {
+  const r = e.target.closest(".siterow"); if (!r || !SITES) return;
+  const x = SITES.sites.find(s => s.key === r.dataset.key); if (!x) return;
+  if (x.pinned) return toast("Already pinned. AUTO ROAM goes back to roaming.");
+  const j = await post("/api/settings", {pin: x.key});
+  if (j.ok) { if (SET) SET.settings = j.settings; toast(`Staying on ${x.name}. AUTO ROAM to roam again.`); loadSites(); }
+};
+$("btnAuto").onclick = async () => {
+  const j = await post("/api/settings", {pin: null});
+  if (j.ok) { if (SET) SET.settings = j.settings; toast("Roaming automatically"); loadSites(); }
+};
+$("btnMeasure").onclick = async () => {
+  const j = await post("/api/sites/survey", {});
+  if (j.ok) { toast("Checking signal; audio pauses for a few seconds"); loadSites(); }
 };
 
 /* ---------------- keypad ---------------- */
@@ -763,6 +1222,9 @@ document.addEventListener("contextmenu", e => e.preventDefault());
 if (!["127.0.0.1", "localhost"].includes(location.hostname)) document.body.classList.add("remote");
 if (location.hash === "#settings") $("btnSet").onclick();
 if (location.hash === "#systems") openSystems();
+if (location.hash === "#device") $("btnDev").onclick();
+if (location.hash === "#sites") openSites("mainView");
+installTip();
 poll();
 </script>
 </body>

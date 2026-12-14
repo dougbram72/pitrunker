@@ -11,6 +11,8 @@ settings.json
 roam_state.json
 roam_status.json
 run.json
+survey.json
+survey_req.json
 current
 *.log
 
@@ -19,6 +21,11 @@ config/ks.json
 config/ne.json
 config/scanner-switch
 tools/rr_import.py
+
+# SD card images (tools/make-image.sh)
+images/
+*.img
+*.img.xz
 
 __pycache__/
 *.pyc

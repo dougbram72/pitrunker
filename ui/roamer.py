@@ -12,6 +12,10 @@ Position, best first:
 
 When nothing decodes, it widens the search in rings (radius, 2x, 4x, rest of
 the state) and tries each enabled system, nearest first.
+
+Settings can pin one site instead: the list is then that site's control
+channels only, and nothing is re-planned until the pin is cleared.
+On request from the UI it pauses OP25 for a signal check (survey.py).
 """
 import copy
 import json
@@ -23,6 +27,7 @@ import time
 import urllib.request
 
 import common as C
+import survey as SV
 import systems as SYS
 
 OP25_URL = "http://127.0.0.1:8080/"
@@ -41,6 +46,8 @@ DEMOTE_SECS = 600           # ...and keep it at the end of the list this long
 RETRY_BETTER_SECS = 1200    # locked on a lower-priority system: look for a better one this often
 QUIET_SECS = 10             # ...but only after this long without a call
 STALL_SECS = 12             # unlocked on one frequency this long = OP25 is stuck, not hunting
+PIN_RELEASE_MARGIN_MI = 15  # a site pinned from outside the radius: release this much further out
+SURVEY_REQ_MAX_AGE = 120    # ignore a signal check request older than this (left from before a restart)
 
 
 def log(*a):
@@ -119,6 +126,9 @@ class Roamer:
         self.stage_started = 0      # widening timer; not reset by stall restarts
         self.foreign = None         # (cc freq, time) when another P25 system answered
         self.last_busy = 0
+        self.surveying = False
+        self.pin_released = None    # {"name", "mi", "time"} when GPS last released a pin
+        self.survey_answered = (C.read_json(C.SURVEY_PATH, {}) or {}).get("request", 0)
 
     # ---------- inputs ----------
 
@@ -140,7 +150,7 @@ class Roamer:
         if manual and manual.get("set_time", 0) > (self.state.get("position") or {}).get("time", 0):
             self.state.pop("last_site", None)   # so the next site locked moves the position again
             self.set_position(manual["lat"], manual["lon"], "manual", manual.get("label", ""))
-        keys = ("location_mode", "gps_device", "systems", "radius_mi", "manual", "systems_rev", "priority")
+        keys = ("location_mode", "gps_device", "systems", "radius_mi", "manual", "systems_rev", "priority", "pin")
         return any(old.get(k) != self.settings.get(k) for k in keys)
 
     def update_gps(self):
@@ -272,7 +282,23 @@ class Roamer:
         return any(C.priority_rank(self.settings, st["system"]) < mine
                    for st in self.stages(pos)[:self.stage])
 
+    def pinned_plan(self, pos, site):
+        ccs = list(site["cc"])[:MAX_CCS]
+        d = (C.miles(pos["lat"], pos["lon"], site["lat"], site["lon"])
+             if site.get("lat") is not None else None)
+        return {
+            "system": site["system"], "ring": (0, d or 0), "stage": 0, "stages": 1,
+            "ccs": ccs, "cc_sites": {int(round(f * 1e6)): C.site_key(site) for f in ccs},
+            "center": {"lat": pos["lat"], "lon": pos["lon"], "source": pos.get("source")},
+            "sites": [{"name": site["name"], "key": C.site_key(site),
+                       "mi": round(d, 1) if d is not None else None, "demoted": False}],
+            "hunt_secs": 15 + SECS_PER_CC * len(ccs), "pinned": True,
+        }
+
     def make_plan(self, pos, stage):
+        pin = C.pinned_site(self.settings)
+        if pin:
+            return self.pinned_plan(pos, pin)
         order = self.stages(pos)
         if not order:
             return None
@@ -348,6 +374,69 @@ class Roamer:
         if plan:
             self.apply_plan(plan, reason)
 
+    def release_pin(self, pos, now):
+        """Clear the pin once GPS shows we have driven out of the search radius
+        around the pinned site. A site pinned while already outside the radius
+        is kept until we get PIN_RELEASE_MARGIN_MI further from it than that."""
+        pin = C.pinned_site(self.settings)
+        if not pin or pin.get("lat") is None:
+            return False
+        d = C.miles(pos["lat"], pos["lon"], pin["lat"], pin["lon"])
+        start = (self.plan["sites"][0].get("mi") if self.plan.get("sites") else None) or 0
+        limit = max(float(self.settings.get("radius_mi") or 60), start + PIN_RELEASE_MARGIN_MI)
+        if d <= limit:
+            return False
+        s = C.load_settings()
+        s["pin"] = None
+        C.save_settings(s)
+        self.settings = s
+        self.settings_mtime = self._mtime(C.SETTINGS_PATH)
+        self.pin_released = {"name": pin["name"], "mi": round(d), "time": now}
+        log("pin on %s released: GPS is %.0f mi away" % (pin["name"], d))
+        self.replan(pos, 0, "pin on %s released, %.0f mi away" % (pin["name"], d))
+        return True
+
+    # ---------- signal check ----------
+
+    def survey_requested(self):
+        """Time of a signal check request not yet answered, or None."""
+        req = C.read_json(C.SURVEY_REQ_PATH, {}) or {}
+        t = req.get("time") or 0
+        if t <= self.survey_answered:
+            return None
+        self.survey_answered = t
+        return t if time.time() - t < SURVEY_REQ_MAX_AGE else None
+
+    def run_survey(self, pos, req_time):
+        """Stop OP25, measure the nearby sites' control channels, restart OP25
+        on the same list."""
+        sites = C.nearby_sites(self.settings, pos["lat"], pos["lon"])
+        pin = C.pinned_site(self.settings)
+        if pin and all(C.site_key(s) != C.site_key(pin) for _, s in sites):
+            sites.append((None, pin))
+        freqs = sorted({f for _, s in sites for f in s["cc"]})
+        result = {"request": req_time, "position": {"lat": pos["lat"], "lon": pos["lon"]},
+                  "sites": [C.site_key(s) for _, s in sites], "levels": {}, "floors": [], "error": None}
+        self.surveying = True
+        self.write_status()
+        log("signal check: %d sites, %d channels" % (len(sites), len(freqs)))
+        t0 = time.time()
+        try:
+            subprocess.run(["sudo", "-n", "systemctl", "stop", SERVICE], timeout=30)
+            result["levels"], result["floors"] = SV.measure(
+                freqs, SV.sdr_options(C.read_json(C.BASE_CONFIG)))
+        except Exception as e:
+            result["error"] = str(e)
+            log("signal check failed:", e)
+        finally:
+            self.surveying = False
+            result["time"] = time.time()
+            result["secs"] = round(time.time() - t0, 1)
+            C.write_json(C.SURVEY_PATH, result)
+            self.stage_started = time.time()
+            self.plan.pop("had_lock", None)     # don't count the pause as losing the site
+            self.apply_plan(self.plan, "after signal check")
+
     # ---------- main loop ----------
 
     def tick(self):
@@ -371,8 +460,24 @@ class Roamer:
         if self.plan is None or changed:
             return self.replan(pos, 0, "settings changed" if changed else "startup")
 
+        req = self.survey_requested()
+        if req:
+            return self.run_survey(pos, req)
+
         site = self.find_site()
         self.locked_site = site
+        if self.plan.get("pinned"):
+            # Stay on the pinned site: no re-centering, demoting or widening,
+            # until a live GPS position has left the search radius around it.
+            if self.gps_fix() is not None and self.release_pin(pos, now):
+                return
+            self.foreign = None
+            if site:
+                self.lost_since = None
+                self.plan["had_lock"] = True
+            elif self.lost_since is None:
+                self.lost_since = now
+            return
         live_gps = self.gps_fix() is not None
         if self.foreign and now - self.foreign[1] < 3:
             # A different P25 system answered on one of this list's frequencies.
@@ -385,6 +490,7 @@ class Roamer:
         if site:
             self.lost_since = None
             self.hunt_seen = (None, now)
+            self.stage_started = now    # the widening timer counts time spent hunting only
             self.plan["had_lock"] = True
             self.last_locked_key = C.site_key(site)
             # Follow the site we are on unless GPS is giving a live position.
@@ -444,7 +550,10 @@ class Roamer:
             "position": pos,
             "position_label": C.describe_point(pos["lat"], pos["lon"]) if pos else None,
             "gps": self.gps.status() if self.gps else None,
-            "state": "locked" if site else ("hunting" if self.op25["up"] else "starting"),
+            "state": ("measuring" if self.surveying else "locked" if site
+                      else "hunting" if self.op25["up"] else "starting"),
+            "pin": self.settings.get("pin") if plan.get("pinned") else None,
+            "pin_released": self.pin_released,
             "site": ({"name": site["name"], "system": site["system"], "rfss": site["rfss"],
                       "site": site["site"], "county": site.get("county"),
                       "mi": round(C.miles(pos["lat"], pos["lon"], site["lat"], site["lon"]), 1)
@@ -452,7 +561,8 @@ class Roamer:
             "plan": {"system": plan.get("system"), "stage": plan.get("stage"),
                      "stages": plan.get("stages"), "ring": plan.get("ring"),
                      "n_ccs": len(plan.get("ccs", [])), "sites": plan.get("sites", [])[:8],
-                     "hunt_secs": plan.get("hunt_secs")} if plan else None,
+                     "hunt_secs": plan.get("hunt_secs"), "pinned": bool(plan.get("pinned"))}
+                    if plan else None,
             "lost_secs": round(time.time() - self.lost_since) if self.lost_since and not site else 0,
             "last_reason": self.last_reason,
         }

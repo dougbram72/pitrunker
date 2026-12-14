@@ -1,0 +1,16 @@
+[Unit]
+Description=piTrunker Wi-Fi hotspot fallback (hotspot when no network is found)
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+# root: it changes NetworkManager connections
+WorkingDirectory=/home/pi/scanner/ui
+ExecStart=/usr/bin/python3 -u /home/pi/scanner/ui/netfallback.py
+RuntimeDirectory=pitrunker
+RuntimeDirectoryMode=0755
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

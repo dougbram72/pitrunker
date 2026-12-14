@@ -29,3 +29,6 @@ images/
 
 __pycache__/
 *.pyc
+
+# Personal notes
+Ideas.md
